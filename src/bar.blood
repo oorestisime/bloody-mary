@@ -262,22 +262,30 @@ priv fn restock(mut b: Bar, v: [Vessel], mut drops: [Drop]) {
     }
 }
 
-/// A sixtieth of a second.
-pub fn tick(mut b: Bar, mut v: [Vessel], mut drops: [Drop], mut spare: [Drop], mut starts: [u32], mut pairs: [Pair], field: [f32]) {
+/// One small step: a sixth of a sixtieth of a second.
+pub fn creep(mut b: Bar, mut v: [Vessel], mut drops: [Drop], mut spare: [Drop], mut starts: [u32], mut pairs: [Pair], field: [f32]) {
     let dt = 1.0 / 60.0 / STEPS.to_f32()
     let hand = Pull { x: b.to_x, z: b.to_z, vx: std.f32.clamp((b.to_x - b.was_x) * 60.0, -2.0, 2.0), vz: std.f32.clamp((b.to_z - b.was_z) * 60.0, -2.0, 2.0), hold: b.hold }
+    let ease = made(v[GLASS]).ease
+    let was: [Vessel; 3] = [v[0], v[1], v[2]]
+    for k in 0..VESSELS { b.events = b.events | carry(b, mut v, k, field, dt) }
+    let poses: [Pose; 3] = [pose(was[0], v[0], ease, dt), pose(was[1], v[1], ease, dt), pose(was[2], v[2], ease, dt)]
+    flow(mut drops, mut spare, mut starts, mut pairs, field, poses, hand, dt)
+}
+
+/// What happens once in every sixtieth, after its small steps.
+pub fn rest_of(mut b: Bar, mut v: [Vessel], mut drops: [Drop]) {
     b.was_x = b.to_x
     b.was_z = b.to_z
     b.time += 1.0 / 60.0
-    let ease = made(v[GLASS]).ease
-    for _i in 0..STEPS {
-        let was: [Vessel; 3] = [v[0], v[1], v[2]]
-        for k in 0..VESSELS { b.events = b.events | carry(b, mut v, k, field, dt) }
-        let poses: [Pose; 3] = [pose(was[0], v[0], ease, dt), pose(was[1], v[1], ease, dt), pose(was[2], v[2], ease, dt)]
-        flow(mut drops, mut spare, mut starts, mut pairs, field, poses, hand, dt)
-    }
     restock(mut b, v, mut drops)
     measure(mut b, mut v, drops)
+}
+
+/// A sixtieth of a second.
+pub fn tick(mut b: Bar, mut v: [Vessel], mut drops: [Drop], mut spare: [Drop], mut starts: [u32], mut pairs: [Pair], field: [f32]) {
+    for _i in 0..STEPS { creep(mut b, mut v, mut drops, mut spare, mut starts, mut pairs, field) }
+    rest_of(mut b, mut v, mut drops)
 }
 
 priv fn pose(was: Vessel, v: Vessel, ease: f32, dt: f32) -> Pose {

@@ -23,6 +23,16 @@ pub fn web_tick(mut b: Bar, mut v: [Vessel], mut drops: [Drop], mut spare: [Drop
     tick(mut b, mut v, mut drops, mut spare, mut starts, mut pairs, field)
 }
 
+/// The same in slices, for slow motion: a sixth of it, then what follows the sixth of them.
+@export("mary_creep")
+pub fn web_creep(mut b: Bar, mut v: [Vessel], mut drops: [Drop], mut spare: [Drop], mut starts: [u32], mut pairs: [Pair], field: [f32]) {
+    if v.len() < VESSELS || drops.len() < DROPS || spare.len() < DROPS || starts.len() < CELLS + 2 || pairs.len() < PAIRS || field.len() < SHAPES * SR * SZ * 4 { return }
+    creep(mut b, mut v, mut drops, mut spare, mut starts, mut pairs, field)
+}
+
+@export("mary_rest")
+pub fn web_rest(mut b: Bar, mut v: [Vessel], mut drops: [Drop]) { if v.len() >= VESSELS && drops.len() >= DROPS { rest_of(mut b, mut v, mut drops) } }
+
 /// Stand the vessels where they were when a pour began.
 @export("mary_place")
 pub fn web_place(mut v: [Vessel], mut drops: [Drop], glass: f32, vodka: f32, tomato: f32) {

@@ -122,7 +122,9 @@ function show(next) {
   mode = next; document.body.dataset.mode = mode; const { count, red } = glass()
   $('#note').hidden = mode === 'yours'
   const some = count > drink.pour * .16, empty = count < 20
-  $('#menu').hidden = mode !== 'yours' || !empty || busy()
+  // What else there is to drink: always in view, unless it would cost you the one you are pouring, or
+  // spoil the one you were sent.
+  $('#menu').hidden = sip >= 0 || mode === 'yours' && !empty || mode === 'pouring' && link.has('p')
   const text = mode === 'served' && !empty || mode === 'yours' && some ? verdict(drink, red) : mode === 'yours' && empty ? `${recipe(drink)} Bring a bottle up over the glass to pour.` : ''
   if ($('#hint').textContent !== text) $('#hint').textContent = text
   offer()
@@ -152,11 +154,29 @@ function swallow() {
   blood.mary_drink(vessels, V, drops, DROPS, from, Math.min(++sip / 156, 1))
   if (sip >= 160) { sip = -1; mine.begin([0, 0, 0]); show(mode) }
 }
+function look(into) { const v = floats(vessels, V * SIZE); for (let k = 0; k < V; k++) into.set([v[k * SIZE], v[k * SIZE + 1], Math.sin(v[k * SIZE + 2]), Math.cos(v[k * SIZE + 2])], k * 4) }
+function step() { if (mode === 'pouring') replay(); mine.tick(hand); tick(); clock++; swallow() }
+// Slow motion, for the film: a sixth of a tick at a time.
+let sixth = 0
+function creep() {
+  if (!sixth) { if (mode === 'pouring') replay(); mine.tick(hand) }
+  blood.mary_creep(bar, vessels, V, drops, DROPS, spare, DROPS, starts, CELLS + 2, pairs, PAIRS, field, FIELD)
+  if (++sixth === 6) { sixth = 0; blood.mary_rest(bar, vessels, V, drops, DROPS); clock++; swallow() }
+}
+// `ahead` is how far into the next sixth to draw.
+function paint(view, ahead = 0) {
+  const v = floats(vessels, V * SIZE); let data = new Uint8Array(blood.memory.buffer, drops, DROPS * 48)
+  for (let k = 0; k < V; k++) fill.set([v[k * SIZE + 3] / (k ? 1500 : drink.pour), v[k * SIZE + 4]], k * 2)
+  look(pose)
+  if (ahead) { const d = floats(drops, DROPS * 12).slice(); for (let i = 0; i < DROPS * 12; i += 12) { d[i] += d[i + 2] * ahead / 360; d[i + 1] += d[i + 3] * ahead / 360 } data = new Uint8Array(d.buffer) }
+  draw(data, DROPS, { view, pose, fill, hand, time: (clock + (sixth + ahead) / 6) / 60 % 600, hold: holding === HAND ? 1 : 0 })
+}
 function frame(now) {
+  if (window.mary?.film) return
   requestAnimationFrame(frame)
   const dt = Math.min(now - last, 50); last = now; owed += dt
   if (window.mary?.still) owed = window.mary.skip ? (window.mary.skip--, 16.7) : 0
-  let n = 0; while (owed > 8.4 && n++ < 2) { if (mode === 'pouring') replay(); mine.tick(hand); tick(); clock++; swallow(); owed -= 1000 / 60 }
+  let n = 0; while (owed > 8.4 && n++ < 2) { step(); owed -= 1000 / 60 }
   if (n > 2) owed = 0
   const b = floats(bar, 16), u = new Uint32Array(b.buffer, bar, 16), v = floats(vessels, V * SIZE)
   events |= u[3]; u[3] = 0
@@ -164,9 +184,7 @@ function frame(now) {
   if (++seen % 20 === 0 && mode === 'yours') show(mode)
   // Get the other glasses ready while nothing is moving.
   if (seen % 40 === 0 && mode === 'served' && sip < 0 && turned.size < SHAPES.length) turn(SHAPES.findIndex((_, k) => !turned.has(k)))
-  for (let k = 0; k < V; k++) fill.set([v[k * SIZE + 3] / (k ? 1500 : drink.pour), v[k * SIZE + 4]], k * 2)
-  for (let k = 0; k < V; k++) pose.set([v[k * SIZE], v[k * SIZE + 1], Math.sin(v[k * SIZE + 2]), Math.cos(v[k * SIZE + 2])], k * 4)
-  draw(new Uint8Array(blood.memory.buffer, drops, DROPS * 48), DROPS, { view, pose, fill, hand, time: clock / 60 % 600, hold: holding === HAND ? 1 : 0 })
+  paint(view)
   // Trade sharpness for smoothness only if the machine cannot keep up.
   if (dt > 24) slow++
   if (++frames === 90) { if (slow > 45 && scale > 1) { scale = Math.max(1, scale * .8); size() } frames = slow = 0 }
@@ -174,4 +192,4 @@ function frame(now) {
 document.body.dataset.ready = ''
 play()
 requestAnimationFrame(t => { last = t; frame(t) })
-if (link.has('test')) Object.assign(window, { mary: { floats, bar, vessels, drops, tick, view, canvas, blood, glass, fresh, serve, get mode() { return mode } } })
+if (link.has('test')) Object.assign(window, { mary: { floats, bar, vessels, drops, tick, view, canvas, blood, glass, fresh, serve, size, step, creep, paint, drain, get mode() { return mode } } })
