@@ -46,7 +46,7 @@ $('#mute').onclick = () => { muted = !muted; $('#mute').setAttribute('aria-press
 
 // ---- Your hand
 const view = [0, .15, .455, 1]
-let scale = Math.min(devicePixelRatio, 3), hand = [0, 0], holding = -1
+let scale = Math.min(devicePixelRatio, matchMedia('(pointer: coarse)').matches ? 2 : 3), hand = [0, 0], holding = -1
 function size() {
   canvas.width = Math.round(innerWidth * scale); canvas.height = Math.round(innerHeight * scale)
   view[3] = innerWidth / innerHeight; view[2] = Math.max(.455, .5 / view[3]); view[1] = view[2] * .36
@@ -68,7 +68,8 @@ canvas.onpointerdown = e => {
   listen(); canvas.setPointerCapture(e.pointerId); hand = place(e); holding = under(hand)
   blood.mary_grab(bar, vessels, V, holding, ...hand); cursor(); learn(holding)
 }
-canvas.onpointerup = canvas.onpointercancel = e => { if (e.isPrimary) { holding = -1; blood.mary_grab(bar, vessels, V, -1, 0, 0); cursor() } }
+// A phone only lets sound start as a finger lifts.
+canvas.onpointerup = canvas.onpointercancel = e => { listen(); if (e.isPrimary) { holding = -1; blood.mary_grab(bar, vessels, V, -1, 0, 0); cursor() } }
 canvas.oncontextmenu = e => e.preventDefault()
 addEventListener('keydown', e => { if (e.code === 'KeyR') open(); if (e.code === 'KeyM') $('#mute').click() })
 $('#fresh').onclick = open
