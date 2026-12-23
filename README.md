@@ -1,4 +1,4 @@
-# Pour me a drink
+# Bloody Mary
 
 Pour someone a drink and send them the link. They open it and it pours itself, just as you did it.
 

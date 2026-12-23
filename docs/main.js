@@ -96,9 +96,11 @@ addEventListener('keydown', e => { if (e.target.closest('dialog, button')) retur
 const HOUSE = 'AgCABUeriAABAFR5wgUBDQUCIwYEPwuAVVq4BQM3BQIqBAIVCAUHBxgKByUPEWYqCSYQBQoEBwIDFQ8WBfn8Bun0BtztDqLNBuHvBu32B_z3BP3rBfvWBfnMC-6BBvjFBvvYBf70AAIkq4nCBf8NBf4jBvw_C4CqqrgF_TcF_ioE_hUH_QYH6gkH3Q4Tjy8G5QsF8wZH7BoFB_wGF_QGJO0OXs0GH-8GE_YHBPcEA-sFBdYFB8wLEoEGCMUGBdgFAvQA'
 const mine = recorder(), link = new URLSearchParams(location.hash.slice(1))
 let mode = 'pouring', script = null, at = 0, sip = -1, from = 0, code = ''
+let broken = false
 function play() {
-  try { script = decode(link.get('p') || HOUSE); if (!DRINKS[script.drink]) throw new Error('Not a drink we know.') } catch (e) { script = decode(HOUSE); link.delete('n'); $('#note').textContent = 'That link was broken, so this one is on the house.' }
-  serve(script.drink); blood.mary_place(vessels, V, drops, DROPS, ...script.start); at = -40; holding = -1; code = link.get('p') || HOUSE; show('pouring')
+  try { script = decode(link.get('p') || HOUSE); if (!DRINKS[script.drink]) throw new Error('Not a drink we know.') } catch (e) { script = decode(HOUSE); broken = true; $('#note').textContent = 'That link was broken, so this one is on the house.' }
+  serve(script.drink); if (link.get('p') && !broken) $('#note').textContent = link.get('n')?.slice(0, 80) || `Someone poured you a ${drink.name}`
+  blood.mary_place(vessels, V, drops, DROPS, ...script.start); at = -40; holding = -1; code = link.get('p') || HOUSE; show('pouring')
 }
 function replay() {
   if (at < 0) return void at++
@@ -129,7 +131,6 @@ function offer() {
   const full = glass().count > drink.pour * .16 && !busy()
   $('#drink').hidden = !full; $('#back').hidden = mode !== 'served' || busy(); $('#send').hidden = mode !== 'yours' || !full || mine.empty; $('#watch').hidden = mode !== 'served' || full || busy()
 }
-if (link.get('n')) $('#note').textContent = link.get('n').slice(0, 80)
 $('#drink').onclick = drain; $('#back').onclick = $('#fresh').onclick = fresh; $('#watch').onclick = play
 $('#send').onclick = () => { code = mine.code(); $('#sent').textContent = ''; $('#ask').showModal() }
 $('#ask').onclick = e => { if (e.target === $('#ask')) $('#ask').close() }
@@ -137,14 +138,14 @@ $('#ask form').onsubmit = async e => {
   e.preventDefault()
   const note = $('#words').value.trim(), url = `${location.origin}${location.pathname}#p=${code}${note ? `&n=${encodeURIComponent(note)}` : ''}`
   try {
-    if (navigator.share && matchMedia('(pointer: coarse)').matches) { await navigator.share({ title: 'I poured you a drink', url }); $('#ask').close() }
+    if (navigator.share && matchMedia('(pointer: coarse)').matches) { await navigator.share({ title: `I poured you a ${drink.name}`, url }); $('#ask').close() }
     else { await navigator.clipboard.writeText(url); $('#sent').textContent = 'Link copied. Paste it to someone thirsty.' }
   } catch (e) { if (e.name !== 'AbortError') { $('#sent').textContent = 'Copy this link:'; $('#words').value = url; $('#words').select() } }
 }
 addEventListener('hashchange', () => location.reload())
 
 // ---- Frames
-let seen = 0, last = 0, owed = 0, slow = 0, frames = 0
+let clock = 0, seen = 0, last = 0, owed = 0, slow = 0, frames = 0
 const pose = new Float32Array(V * 4), fill = new Float32Array(V * 2)
 function swallow() {
   if (sip < 0) return
@@ -155,7 +156,7 @@ function frame(now) {
   requestAnimationFrame(frame)
   const dt = Math.min(now - last, 50); last = now; owed += dt
   if (window.mary?.still) owed = window.mary.skip ? (window.mary.skip--, 16.7) : 0
-  let n = 0; while (owed > 8.4 && n++ < 2) { if (mode === 'pouring') replay(); mine.tick(hand); tick(); swallow(); owed -= 1000 / 60 }
+  let n = 0; while (owed > 8.4 && n++ < 2) { if (mode === 'pouring') replay(); mine.tick(hand); tick(); clock++; swallow(); owed -= 1000 / 60 }
   if (n > 2) owed = 0
   const b = floats(bar, 16), u = new Uint32Array(b.buffer, bar, 16), v = floats(vessels, V * SIZE)
   events |= u[3]; u[3] = 0
@@ -165,7 +166,7 @@ function frame(now) {
   if (seen % 40 === 0 && mode === 'served' && sip < 0 && turned.size < SHAPES.length) turn(SHAPES.findIndex((_, k) => !turned.has(k)))
   for (let k = 0; k < V; k++) fill.set([v[k * SIZE + 3] / (k ? 1500 : drink.pour), v[k * SIZE + 4]], k * 2)
   for (let k = 0; k < V; k++) pose.set([v[k * SIZE], v[k * SIZE + 1], Math.sin(v[k * SIZE + 2]), Math.cos(v[k * SIZE + 2])], k * 4)
-  draw(new Uint8Array(blood.memory.buffer, drops, DROPS * 48), DROPS, { view, pose, fill, hand, time: now / 1000 % 600, hold: holding === HAND ? 1 : 0 })
+  draw(new Uint8Array(blood.memory.buffer, drops, DROPS * 48), DROPS, { view, pose, fill, hand, time: clock / 60 % 600, hold: holding === HAND ? 1 : 0 })
   // Trade sharpness for smoothness only if the machine cannot keep up.
   if (dt > 24) slow++
   if (++frames === 90) { if (slow > 45 && scale > 1) { scale = Math.max(1, scale * .8); size() } frames = slow = 0 }
