@@ -136,7 +136,7 @@ vec3 scene(vec2 p, float px){
       float dip=min(rin,.04)*.10*bend*abs(co);
       float near=standing(q+vec2(0,dip)), far=standing(q-vec2(0,dip));
       // A gap between drops with drink above and below it is not a surface.
-      if(min(near,far)<1.1){ float shut=max(min(standing(q+vec2(0,.008)),standing(q-vec2(0,l.y-base[k].x<.010?0.:.008))),min(standing(q+vec2(0,.004)),l.y-base[k].x<.010?2.:standing(q-vec2(0,.005)))); if(shut>1.){ near=max(near,1.4); far=max(far,1.4); } }
+      if(min(near,far)<1.1){ float shut=max(min(standing(q+vec2(0,.0055)),standing(q-vec2(0,l.y-base[k].x<.010?0.:.0055))),min(standing(q+vec2(0,.004)),l.y-base[k].x<.010?2.:standing(q-vec2(0,.005)))); if(shut>1.){ near=max(near,1.4); far=max(far,1.4); } }
       float w=max(fwidth(near),.02);
       float front=smoothstep(1.-w,1.+w,near), top=smoothstep(1.-w,1.+w,far)*(1.-front);
       if(front+top>0.){
