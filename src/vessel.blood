@@ -13,27 +13,58 @@ pub const SZ: u64 = 480
 pub const SPAN_R: f32 = 0.056
 pub const BASE: f32 = -0.012
 
-/// Height the distance field covers.
-pub fn span(kind: u64) -> f32 { if kind == GLASS { 0.2 } else if kind == VODKA { 0.34 } else { 0.28 } }
+/// What can stand on the bar. The host picks a glass and two bottles from these.
+pub const HIGHBALL: u64 = 0
+pub const SPIRIT: u64 = 1
+pub const JUG: u64 = 2
+pub const TUMBLER: u64 = 3
+pub const COCKTAIL: u64 = 4
+pub const GOBLET: u64 = 5
+pub const FLUTE: u64 = 6
+pub const WINE: u64 = 7
+pub const SHAPES: u64 = 8
 
-/// Floor of the inside, height of the lip, and inside radius there.
+/// Height the distance field covers.
+pub fn span(kind: u64) -> f32 {
+    let tall: [f32; 8] = [0.2, 0.34, 0.28, 0.14, 0.2, 0.22, 0.24, 0.34]
+    tall[kind]
+}
+
+/// Floor of the inside, height of the lip, inside radius there, outside radius at the widest, how
+/// fast the neck lets a drink by (none: no neck), how many drops it comes with, and how gently you
+/// pour into it: a small glass gets a careful hand.
 @derive(Copy)
-pub struct Bore { pub floor: f32, pub lip: f32, pub r: f32 }
+pub struct Bore { pub floor: f32, pub lip: f32, pub r: f32, pub wide: f32, pub pace: f32, pub full: f32, pub ease: f32 }
 pub fn bore(kind: u64) -> Bore {
-    if kind == GLASS { Bore { floor: 0.0125, lip: 0.15, r: 0.0383 } }
-    else if kind == VODKA { Bore { floor: 0.012, lip: 0.3, r: 0.0098 } }
-    else { Bore { floor: 0.007, lip: 0.235, r: 0.0172 } }
+    if kind == HIGHBALL { Bore { floor: 0.0125, lip: 0.15, r: 0.0383, wide: 0.0355, pace: 0.0, full: 0.0, ease: 1.0 } }
+    else if kind == SPIRIT { Bore { floor: 0.012, lip: 0.3, r: 0.0098, wide: 0.0355, pace: 0.1, full: 1750.0, ease: 1.0 } }
+    else if kind == JUG { Bore { floor: 0.007, lip: 0.235, r: 0.0172, wide: 0.0405, pace: 0.06, full: 1500.0, ease: 1.0 } }
+    else if kind == TUMBLER { Bore { floor: 0.0148, lip: 0.092, r: 0.0388, wide: 0.0395, pace: 0.0, full: 0.0, ease: 0.36 } }
+    else if kind == COCKTAIL { Bore { floor: 0.0865, lip: 0.15, r: 0.0497, wide: 0.036, pace: 0.0, full: 0.0, ease: 0.38 } }
+    else if kind == GOBLET { Bore { floor: 0.077, lip: 0.166, r: 0.0296, wide: 0.0335, pace: 0.0, full: 0.0, ease: 0.42 } }
+    else if kind == FLUTE { Bore { floor: 0.068, lip: 0.19, r: 0.0231, wide: 0.0295, pace: 0.0, full: 0.0, ease: 0.42 } }
+    else { Bore { floor: 0.012, lip: 0.3, r: 0.0096, wide: 0.0365, pace: 0.1, full: 1700.0, ease: 1.0 } }
 }
 
 /// The cross-section of the glass wall, from the middle of the underside, up the outside, over the
 /// lip and down the inside to the middle of the floor. Pairs of radius and height.
 priv fn outline(kind: u64) -> Vec<f32> {
-    if kind == GLASS {
+    if kind == HIGHBALL {
         [0.0, 0.0, 0.029, 0.0, 0.0338, 0.0006, 0.0346, 0.006, 0.0356, 0.03, 0.0372, 0.07, 0.0404, 0.147, 0.0405, 0.1502, 0.0383, 0.1502, 0.0382, 0.147, 0.035, 0.07, 0.0334, 0.03, 0.0328, 0.0165, 0.0295, 0.0128, 0.0, 0.0125]
-    } else if kind == VODKA {
+    } else if kind == SPIRIT {
         [0.0, 0.005, 0.02, 0.0045, 0.029, 0.0, 0.0362, 0.0004, 0.0372, 0.005, 0.0372, 0.03, 0.0372, 0.185, 0.0368, 0.202, 0.031, 0.217, 0.0195, 0.226, 0.0145, 0.236, 0.0136, 0.25, 0.0136, 0.281, 0.0158, 0.282, 0.0158, 0.2925, 0.0136, 0.2935, 0.0134, 0.3004, 0.0098, 0.3004, 0.0098, 0.25, 0.0106, 0.234, 0.0155, 0.2235, 0.028, 0.214, 0.0336, 0.2, 0.034, 0.184, 0.034, 0.03, 0.034, 0.016, 0.0315, 0.0125, 0.0, 0.012]
-    } else {
+    } else if kind == JUG {
         [0.0, 0.0025, 0.03, 0.0, 0.0398, 0.0, 0.0418, 0.004, 0.0418, 0.03, 0.0418, 0.128, 0.0405, 0.146, 0.033, 0.168, 0.0245, 0.187, 0.0212, 0.203, 0.0206, 0.22, 0.0232, 0.2235, 0.0232, 0.2335, 0.0215, 0.2354, 0.0176, 0.2354, 0.0172, 0.222, 0.0178, 0.203, 0.0212, 0.185, 0.0298, 0.1655, 0.0372, 0.145, 0.0385, 0.127, 0.0385, 0.03, 0.0385, 0.0115, 0.0355, 0.0075, 0.0, 0.007]
+    } else if kind == TUMBLER {
+        [0.0, 0.0, 0.033, 0.0, 0.0385, 0.0006, 0.0395, 0.006, 0.0398, 0.03, 0.041, 0.089, 0.0411, 0.0922, 0.0388, 0.0922, 0.0387, 0.089, 0.0372, 0.03, 0.0368, 0.019, 0.0335, 0.0152, 0.0, 0.0148]
+    } else if kind == COCKTAIL {
+        [0.0, 0.001, 0.03, 0.0, 0.036, 0.0004, 0.0363, 0.0018, 0.03, 0.0034, 0.012, 0.006, 0.0048, 0.012, 0.0036, 0.025, 0.0036, 0.07, 0.0045, 0.08, 0.009, 0.0862, 0.051, 0.1478, 0.0517, 0.1502, 0.0497, 0.1502, 0.049, 0.1478, 0.008, 0.0893, 0.004, 0.087, 0.0, 0.0865]
+    } else if kind == GOBLET {
+        [0.0, 0.001, 0.028, 0.0, 0.0335, 0.0004, 0.0338, 0.0018, 0.028, 0.0034, 0.011, 0.006, 0.0046, 0.012, 0.0036, 0.025, 0.0036, 0.06, 0.0046, 0.07, 0.013, 0.077, 0.028, 0.088, 0.0362, 0.106, 0.0368, 0.122, 0.034, 0.146, 0.0312, 0.1645, 0.0308, 0.1662, 0.0296, 0.1662, 0.0297, 0.1645, 0.0325, 0.146, 0.0353, 0.122, 0.0347, 0.106, 0.0268, 0.0895, 0.012, 0.0795, 0.005, 0.0775, 0.0, 0.077]
+    } else if kind == FLUTE {
+        [0.0, 0.001, 0.024, 0.0, 0.0295, 0.0004, 0.0298, 0.0018, 0.024, 0.0034, 0.01, 0.006, 0.0044, 0.012, 0.0034, 0.024, 0.0034, 0.05, 0.0046, 0.06, 0.012, 0.072, 0.0215, 0.09, 0.0262, 0.115, 0.0268, 0.14, 0.0245, 0.1885, 0.0242, 0.1902, 0.0231, 0.1902, 0.0232, 0.1885, 0.0255, 0.14, 0.0249, 0.115, 0.0202, 0.0915, 0.0105, 0.0745, 0.004, 0.069, 0.0, 0.068]
+    } else {
+        [0.0, 0.004, 0.02, 0.0035, 0.029, 0.0, 0.0365, 0.0002, 0.0378, 0.005, 0.0378, 0.03, 0.0378, 0.16, 0.0365, 0.178, 0.029, 0.2, 0.0205, 0.222, 0.0155, 0.242, 0.0142, 0.262, 0.0142, 0.283, 0.016, 0.284, 0.016, 0.29, 0.0142, 0.291, 0.014, 0.3004, 0.0096, 0.3004, 0.0096, 0.262, 0.0108, 0.242, 0.0155, 0.221, 0.024, 0.1995, 0.032, 0.177, 0.0344, 0.159, 0.0344, 0.03, 0.0344, 0.016, 0.032, 0.0125, 0.0, 0.012]
     }
 }
 
@@ -90,10 +121,10 @@ priv fn distance(p: [f32], r: f32, z: f32) -> f32 {
     if inside { -near.sqrt() } else { near.sqrt() }
 }
 
-/// Fill `field` with distances to every vessel.
-pub fn turn(mut field: [f32]) {
-    if field.len() < VESSELS * SR * SZ * 4 { return }
-    for kind in 0..VESSELS {
+/// Fill in `field`'s distances to one shape.
+pub fn turn(mut field: [f32], kind: u64) {
+    if kind >= SHAPES || field.len() < SHAPES * SR * SZ * 4 { return }
+    {
         let wall = smooth(outline(kind))
         let top = crest(wall)
         let lip = wall[top * 2 + 1]

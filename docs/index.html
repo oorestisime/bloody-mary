@@ -3,7 +3,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <title>Pour me a drink</title>
-<meta name="description" content="Pour a Bloody Mary, send the link, and it pours itself for them.">
+<meta name="description" content="Pour a drink, send the link, and it pours itself for them.">
 <meta name="theme-color" content="#040404">
 <meta property="og:title" content="Someone poured you a drink">
 <meta property="og:description" content="Open it and watch it pour.">
@@ -23,6 +23,8 @@ nav { position: fixed; top: max(6px, env(safe-area-inset-top)); right: max(8px, 
 #mute[aria-pressed=true] { text-decoration: line-through }
 [hidden] { display: none !important }
 #note { position: fixed; inset: max(7vh, env(safe-area-inset-top)) 0 auto; padding: 0 24px; text-align: center; font-size: clamp(34px, 4.6vw, 92px); font-weight: 400; line-height: 1.08; letter-spacing: -.015em; text-wrap: balance; overflow-wrap: anywhere; pointer-events: none; animation: come 1.6s .3s both }
+#menu { position: fixed; inset: max(8vh, calc(env(safe-area-inset-top) + 54px)) 0 auto; display: flex; flex-wrap: wrap; justify-content: center; gap: 0 clamp(0px, .8vw, 18px); padding: 0 16px; font-size: clamp(22px, 1.7vw, 42px); pointer-events: none; animation: come .7s both }
+#menu button { pointer-events: auto; padding: 8px 14px; min-height: 48px } #menu [aria-pressed=true] { opacity: 1; text-decoration: underline; text-decoration-color: #cf1d12; text-decoration-thickness: 2px; text-underline-offset: 7px }
 footer { position: fixed; inset: auto 0 0; padding: 0 16px max(2.6vh, env(safe-area-inset-bottom)); text-align: center; pointer-events: none }
 #hint { font-style: italic; font-size: 1.2em; text-wrap: balance; opacity: .85; min-height: 1.4em }
 #acts { display: flex; justify-content: center; flex-wrap: wrap; gap: 4px 12px; min-height: 52px; margin-top: 6px }
@@ -43,6 +45,7 @@ dialog button { background: #b3140c; color: #fff4e2; border-radius: 3px; padding
 <div id="load"></div>
 <nav><button id="fresh">start over</button><button id="mute" aria-pressed="false">sound</button></nav>
 <h1 id="note">Pour me a drink</h1>
+<div id="menu" role="group" aria-label="What are you pouring?" hidden></div>
 <footer>
   <p id="hint" aria-live="polite"></p>
   <div id="acts"><button id="drink" hidden>Drink it</button><button id="send" hidden>Send this drink</button><button id="watch" hidden>Pour it again</button><button id="back" hidden>Pour one back</button></div>

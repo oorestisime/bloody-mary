@@ -2,11 +2,12 @@
 namespace mary
 
 @export("mary_turn")
-pub fn web_turn(mut field: [f32]) { turn(mut field) }
+pub fn web_turn(mut field: [f32], shape: u32) { turn(mut field, shape.to_u64()) }
 
 @export("mary_open")
-pub fn web_open(mut b: Bar, mut v: [Vessel], mut drops: [Drop], field: [f32]) {
-    if v.len() >= VESSELS && drops.len() >= DROPS && field.len() >= VESSELS * SR * SZ * 4 { open(mut b, mut v, mut drops, field) }
+pub fn web_open(mut b: Bar, mut v: [Vessel], mut drops: [Drop], field: [f32], glass: u32, left: u32, right: u32) {
+    if glass.to_u64() >= SHAPES || left.to_u64() >= SHAPES || right.to_u64() >= SHAPES { return }
+    if v.len() >= VESSELS && drops.len() >= DROPS && field.len() >= SHAPES * SR * SZ * 4 { open(mut b, mut v, mut drops, field, glass.to_u64(), left.to_u64(), right.to_u64()) }
 }
 
 @export("mary_grab")
@@ -18,7 +19,7 @@ pub fn web_reach(mut b: Bar, x: f32, z: f32) { reach(mut b, x, z) }
 /// A sixtieth of a second of everything on the bar.
 @export("mary_tick")
 pub fn web_tick(mut b: Bar, mut v: [Vessel], mut drops: [Drop], mut spare: [Drop], mut starts: [u32], mut pairs: [Pair], field: [f32]) {
-    if v.len() < VESSELS || drops.len() < DROPS || spare.len() < DROPS || starts.len() < CELLS + 2 || pairs.len() < PAIRS || field.len() < VESSELS * SR * SZ * 4 { return }
+    if v.len() < VESSELS || drops.len() < DROPS || spare.len() < DROPS || starts.len() < CELLS + 2 || pairs.len() < PAIRS || field.len() < SHAPES * SR * SZ * 4 { return }
     tick(mut b, mut v, mut drops, mut spare, mut starts, mut pairs, field)
 }
 

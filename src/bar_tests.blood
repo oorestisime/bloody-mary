@@ -2,12 +2,14 @@ namespace mary
 
 pub struct Kit { pub b: Bar, pub v: Vec<Vessel>, pub drops: Vec<Drop>, pub spare: Vec<Drop>, pub starts: Vec<u32>, pub pairs: Vec<Pair>, pub field: Vec<f32> }
 
-priv fn kit() -> Kit {
+priv fn kit() -> Kit { set(HIGHBALL, SPIRIT, JUG) }
+
+priv fn set(glass: u64, left: u64, right: u64) -> Kit {
     let field: Vec<f32> = []
-    for _i in 0..VESSELS * SR * SZ * 4 { field.push(0.0) }
-    turn(mut field)
+    for _i in 0..SHAPES * SR * SZ * 4 { field.push(0.0) }
+    for shape in [glass, left, right] { turn(mut field, shape) }
     let v: Vec<Vessel> = []
-    for _i in 0..VESSELS { v.push(stand(0.0)) }
+    for _i in 0..VESSELS { v.push(stand(0.0, HIGHBALL)) }
     let drops: Vec<Drop> = []
     let spare: Vec<Drop> = []
     let none = Drop { x: 0.0, z: 0.0, vx: 0.0, vz: 0.0, red: 0.0, home: SPARE, ox: 0.0, oz: 0.0, rho: 0.0, gx: 0.0, gz: 0.0, gg: 0.0 }
@@ -20,7 +22,7 @@ priv fn kit() -> Kit {
     let pairs: Vec<Pair> = []
     for _i in 0..PAIRS { pairs.push(Pair { a: 0, b: 0, w: 0.0, nx: 0.0, nz: 0.0 }) }
     let b = Bar { time: 0.0, into: 0.0, onto: 0.0, events: 0, hold: 0.0, to_x: 0.0, to_z: 0.0, was_x: 0.0, was_z: 0.0, seed: 7, had: 0.0, loose: 0.0 }
-    open(mut b, mut v, mut drops, field)
+    open(mut b, mut v, mut drops, field, glass, left, right)
     Kit { b, v, drops, spare, starts, pairs, field }
 }
 
@@ -107,4 +109,44 @@ test "a bare hand draws the drink up out of the glass" {
     let up: f32 = 0.0
     for d in k.drops { if d.home == LOOSE && d.z > 0.15 { up += 1.0 } }
     assert up > 60.0
+}
+
+test "a tumbler and a cocktail glass hold what they are given" {
+    for glass in [TUMBLER, COCKTAIL] {
+        let k = set(glass, WINE, SPIRIT)
+        run(mut k, 1.0)
+        assert k.v[VODKA].count >= 1700.0 && k.v[VODKA].count < 1710.0
+        let over = std.f32.max(bore(glass).lip - 0.15, -0.03)
+        grab(mut k.b, mut k.v, 1.0, -0.17, 0.1)
+        reach(mut k.b, -0.115, 0.23 + over)
+        run(mut k, 2.0)
+        reach(mut k.b, -0.2, 0.1)
+        run(mut k, 0.5)
+        grab(mut k.b, mut k.v, -1.0, 0.0, 0.0)
+        run(mut k, 1.5)
+        let had = k.v[GLASS].count
+        assert had > 60.0
+        run(mut k, 1.0)
+        assert k.v[GLASS].count == had
+    }
+}
+
+test "a wine glass and a flute hold what they are given" {
+    for glass in [GOBLET, FLUTE] {
+        let k = set(glass, WINE, SPIRIT)
+        run(mut k, 1.0)
+        assert k.v[VODKA].count >= 1700.0 && k.v[VODKA].count < 1710.0
+        let over = std.f32.max(bore(glass).lip - 0.15, -0.03)
+        grab(mut k.b, mut k.v, 1.0, -0.17, 0.1)
+        reach(mut k.b, -0.115, 0.23 + over)
+        run(mut k, 2.0)
+        reach(mut k.b, -0.2, 0.1)
+        run(mut k, 0.5)
+        grab(mut k.b, mut k.v, -1.0, 0.0, 0.0)
+        run(mut k, 1.5)
+        let had = k.v[GLASS].count
+        assert had > 60.0
+        run(mut k, 1.0)
+        assert k.v[GLASS].count == had
+    }
 }

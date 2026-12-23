@@ -1,4 +1,4 @@
-/// The drink: thousands of drops that push each other apart, stick together, and carry tomato.
+/// The drink: thousands of drops that push each other apart, stick together, and carry colour.
 /// Position-based fluid, solved in small steps.
 namespace mary
 
@@ -33,7 +33,7 @@ pub struct Drop {
     pub z: f32
     pub vx: f32
     pub vz: f32
-    /// Share of it that is tomato.
+    /// Share of it that came from the right-hand bottle.
     pub red: f32
     pub home: u32
     // Scratch for the solver: where it was, how squeezed it is, where it is being pushed.
@@ -52,7 +52,7 @@ pub struct Pair { pub a: u32, pub b: u32, pub w: f32, pub nx: f32, pub nz: f32 }
 
 /// Where a vessel is this instant, and how it is moving.
 @derive(Copy)
-pub struct Pose { pub x: f32, pub z: f32, pub s: f32, pub c: f32, pub vx: f32, pub vz: f32, pub spin: f32 }
+pub struct Pose { pub shape: u64, pub bore: Bore, pub x: f32, pub z: f32, pub s: f32, pub c: f32, pub vx: f32, pub vz: f32, pub spin: f32 }
 
 /// A hand in the liquid: where, and how hard it pulls.
 @derive(Copy)
@@ -216,26 +216,26 @@ priv fn contain(mut drops: [Drop], live: u64, field: [f32], poses: [Pose]) {
             let dz = d.z - p.z
             let x = dx * p.c - dz * p.s
             let z = dx * p.s + dz * p.c
-            let b = bore(k)
+            let b = p.bore
             if d.home == k.to_u32() {
                 if z > b.lip + 0.003 { d.home = LOOSE } else {
-                    if k != GLASS && z > b.lip * 0.8 {
+                    if b.pace > 0.0 && z > b.lip * 0.8 {
                         // Air has to get in as the drink gets out, so a neck only lets so much by.
                         let out = (d.vx - p.vx - p.spin * dz) * p.s + (d.vz - p.vz + p.spin * dx) * p.c
-                        let most = (if k == VODKA { 0.1 } else { 0.06 }) * (1.25 - 0.75 * p.c)
+                        let most = b.pace * (1.25 - 0.75 * p.c)
                         if out > most {
                             d.vx -= (out - most) * p.s
                             d.vz -= (out - most) * p.c
                         }
                     }
-                    let e = edge(field, k, 1, x, z)
+                    let e = edge(field, p.shape, 1, x, z)
                     if e.d > -SKIN { stop(mut d, p, e.nx * p.c + e.nz * p.s, e.nz * p.c - e.nx * p.s, e.d + SKIN) }
                 }
             } else if d.home == LOOSE && x.abs() < SPAN_R && z > -0.01 && z < b.lip + 0.01 {
                 if x.abs() < b.r - 0.0005 && z > b.lip - 0.012 && z < b.lip + 0.0025 {
                     d.home = k.to_u32()
                 } else {
-                    let e = edge(field, k, 2, x, z)
+                    let e = edge(field, p.shape, 2, x, z)
                     if e.d < SKIN { stop(mut d, p, -e.nx * p.c - e.nz * p.s, e.nx * p.s - e.nz * p.c, SKIN - e.d) }
                 }
             }

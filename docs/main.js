@@ -1,12 +1,13 @@
 // The browser's half: your hand, the page, and passing the drops to the renderer. The physics and
 // the sound are Blood (src/), in mary.wasm.
 import { stage } from './stage.js'
-import { recorder, decode, recipe } from './pour.js'
+import { recorder, decode } from './pour.js'
+import { DRINKS, SHAPES, recipe, verdict } from './drinks.js'
 
 const $ = s => document.querySelector(s), canvas = $('canvas')
 // These match src/: vessels, distance texels, drops, grid cells, pairs.
-const V = 3, SIZE = 18, SR = 160, SZ = 480, DROPS = 7000, CELLS = 23296, PAIRS = 110000, HAND = 3
-const SPANS = [[.2, .15, .0383, -1], [.34, .3, .0098, 0], [.28, .235, .0172, 1]], WIDE = [.0405, .0372, .0418]
+const V = 3, SIZE = 19, SR = 160, SZ = 480, DROPS = 7000, CELLS = 23296, PAIRS = 110000, HAND = 3
+let which = 0, drink = DRINKS[0], kinds = [0, 1, 2]
 
 const [module] = await Promise.all([
   fetch('mary.wasm').then(r => { if (!r.ok) throw new Error('mary.wasm is missing. Run ./build.'); return r.arrayBuffer() }).then(b => WebAssembly.compile(b)),
@@ -15,24 +16,35 @@ const [module] = await Promise.all([
 const blood = (await WebAssembly.instantiate(module, {})).exports
 blood.__wasm_call_ctors?.()
 const room = (count, size) => { const p = blood.blood_alloc(count * size, 16); new Uint8Array(blood.memory.buffer, p, count * size).fill(0); return p }
-const bar = room(1, 64), vessels = room(V, SIZE * 4), drops = room(DROPS, 48), spare = room(DROPS, 48), starts = room(CELLS + 2, 4), pairs = room(PAIRS, 20), FIELD = V * SR * SZ * 4, field = room(FIELD, 4)
-blood.mary_turn(field, FIELD)
+const bar = room(1, 64), vessels = room(V, SIZE * 4), drops = room(DROPS, 48), spare = room(DROPS, 48), starts = room(CELLS + 2, 4), pairs = room(PAIRS, 20), LAYER = SR * SZ * 4, FIELD = SHAPES.length * LAYER, field = room(FIELD, 4)
+const turned = new Set(), turn = k => { if (!turned.has(k)) { blood.mary_turn(field, FIELD, k); turned.add(k) } }
 const tick = () => blood.mary_tick(bar, vessels, V, drops, DROPS, spare, DROPS, starts, CELLS + 2, pairs, PAIRS, field, FIELD)
 // Set the bar, and let the bottles settle before anyone sees them.
-const open = () => { blood.mary_open(bar, vessels, V, drops, DROPS, field, FIELD); for (let i = 0; i < 50; i++) tick() }
+const open = () => { blood.mary_open(bar, vessels, V, drops, DROPS, field, FIELD, ...kinds); for (let i = 0; i < 16; i++) tick() }
 const floats = (p, n) => new Float32Array(blood.memory.buffer, p, n)
-open()
+const draw = stage(canvas, { sr: SR, sz: SZ })
 
-// ---- What is printed on the bottles.
-const label = document.createElement('canvas'), pen = label.getContext('2d')
+// ---- Set the bar for a drink: its glass, its two bottles, and what is printed on them.
+const label = document.createElement('canvas'), pen = label.getContext('2d', { willReadFrequently: true })
 label.width = 2048; label.height = 1024
-pen.fillStyle = '#000'; pen.fillRect(0, 0, 2048, 1024); pen.fillStyle = pen.strokeStyle = '#fff'; pen.textAlign = 'center'
-for (const [x, name, line, size] of [[512, 'Vodka', 'distilled after dark', 250], [1536, 'Tomato', 'pressed by hand', 226]]) {
-  pen.font = `${size}px "IM Fell English"`; pen.fillText(name, x, 520)
-  pen.font = 'italic 74px "IM Fell English"'; pen.fillText(line, x, 660)
-  pen.lineWidth = 5; for (const y of [262, 740]) { pen.beginPath(); pen.moveTo(x - 300, y); pen.lineTo(x + 300, y); pen.stroke() }
+function serve(n) {
+  which = n; drink = DRINKS[n]; kinds = [drink.glass, drink.left.shape, drink.right.shape]
+  kinds.forEach(turn)
+  pen.fillStyle = '#000'; pen.fillRect(0, 0, 2048, 1024); pen.fillStyle = pen.strokeStyle = '#fff'; pen.textAlign = 'center'
+  for (const [x, { name, line }] of [[512, drink.left], [1536, drink.right]]) {
+    const words = (name[0].toUpperCase() + name.slice(1)).split(' ')
+    let size = words.length > 1 ? 190 : 250; pen.font = `${size}px "IM Fell English"`
+    size *= Math.min(1, 640 / Math.max(...words.map(w => pen.measureText(w).width))); pen.font = `${size}px "IM Fell English"`
+    words.forEach((w, i) => pen.fillText(w, x, words.length > 1 ? 400 + i * size * .92 : 520))
+    pen.font = 'italic 74px "IM Fell English"'; pen.fillText(line, x, words.length > 1 ? 690 : 660)
+    pen.lineWidth = 5; for (const y of words.length > 1 ? [212, 760] : [262, 740]) { pen.beginPath(); pen.moveTo(x - 300, y); pen.lineTo(x + 300, y); pen.stroke() }
+  }
+  draw.set(kinds.map((k, i) => ({ field: floats(field + k * LAYER * 4, LAYER), shape: SHAPES[k], label: i - 1 })), drink, label)
+  canvas.setAttribute('aria-label', `A glass between a bottle of ${drink.left.name} and a bottle of ${drink.right.name}, on a black bar`)
+  document.querySelectorAll('#menu button').forEach((b, i) => b.setAttribute('aria-pressed', i === n))
+  open()
 }
-const draw = stage(canvas, { field: floats(field, FIELD), sr: SR, sz: SZ, spans: SPANS, label })
+DRINKS.forEach(({ name }, i) => { const b = document.createElement('button'); b.textContent = name; b.onclick = () => { listen(); serve(i); fresh() }; $('#menu').append(b) })
 
 // ---- Sound
 let audio, node, muted = false, events = 0
@@ -58,7 +70,7 @@ function under([x, z]) {
   const v = floats(vessels, V * SIZE)
   for (const k of [1, 2, 0]) {
     const dx = x - v[k * SIZE], dz = z - v[k * SIZE + 1], s = Math.sin(v[k * SIZE + 2]), c = Math.cos(v[k * SIZE + 2])
-    if (Math.abs(dx * c - dz * s) < WIDE[k] + .006 && dx * s + dz * c > -.01 && dx * s + dz * c < SPANS[k][1] + .008) return k
+    if (Math.abs(dx * c - dz * s) < SHAPES[kinds[k]][3] + .006 && dx * s + dz * c > -.01 && dx * s + dz * c < SHAPES[kinds[k]][1] + .008) return k
   }
   return HAND
 }
@@ -71,7 +83,7 @@ canvas.onpointerdown = e => {
   canvas.setPointerCapture(e.pointerId); hand = place(e); holding = under(hand)
   const v = floats(vessels, V * SIZE)
   // A link starts from the first thing you do to an empty glass.
-  if (v[3] < 20) mine.begin([v[0], v[SIZE], v[2 * SIZE]])
+  if (v[3] < 20) mine.begin([v[0], v[SIZE], v[2 * SIZE]], which)
   mine.grab(holding, hand); blood.mary_grab(bar, vessels, V, holding, ...hand); cursor()
   if (mode === 'served') show('yours')
 }
@@ -81,12 +93,12 @@ canvas.oncontextmenu = e => e.preventDefault()
 addEventListener('keydown', e => { if (e.target.closest('dialog, button')) return; if (e.code === 'KeyR') fresh(); if (e.code === 'KeyM') $('#mute').click() })
 
 // ---- Pouring for someone: the bottles move as the hand that sent them did.
-const HOUSE = 'AYAFR6uIAAEAVHnCBVSJzwVUqfIGVOoxC1VauAVViu8FVasZBFXLLghWGzUHV5s_B1nrThFgS3gJYquIBWNLjAdje48UZFulBWProQZie5UGYDuCDlpbTwZYaz4GVzs0B1b7KwRWyxYFVnrsBVYKuAtU6jkGVGn-BlQZ1gVT-coAAiSricIFq3nPBatZ8garGjELqqq4Bap67wWqWxkFqjswBqoLNAeoqz0HpntLE59regadu4UFnOuLSZurpQWcG6EGnYuVBp_Lgg6lq08Gp5s-BqjLNAepCysEqTsWBamK7AWp-rgLqxo5BquZ_gar6dYFrAnKAA'
+const HOUSE = 'AgCABUeriAABAFR5wgUBDQUCIwYEPwuAVVq4BQM3BQIqBAIVCAUHBxgKByUPEWYqCSYQBQoEBwIDFQ8WBfn8Bun0BtztDqLNBuHvBu32B_z3BP3rBfvWBfnMC-6BBvjFBvvYBf70AAIkq4nCBf8NBf4jBvw_C4CqqrgF_TcF_ioE_hUH_QYH6gkH3Q4Tjy8G5QsF8wZH7BoFB_wGF_QGJO0OXs0GH-8GE_YHBPcEA-sFBdYFB8wLEoEGCMUGBdgFAvQA'
 const mine = recorder(), link = new URLSearchParams(location.hash.slice(1))
 let mode = 'pouring', script = null, at = 0, sip = -1, from = 0, code = ''
 function play() {
-  try { script = decode(link.get('p') || HOUSE) } catch (e) { script = decode(HOUSE); link.delete('n'); $('#note').textContent = 'That link was broken, so this one is on the house.' }
-  open(); blood.mary_place(vessels, V, drops, DROPS, ...script.start); at = -40; holding = -1; code = link.get('p') || HOUSE; show('pouring')
+  try { script = decode(link.get('p') || HOUSE); if (!DRINKS[script.drink]) throw new Error('Not a drink we know.') } catch (e) { script = decode(HOUSE); link.delete('n'); $('#note').textContent = 'That link was broken, so this one is on the house.' }
+  serve(script.drink); blood.mary_place(vessels, V, drops, DROPS, ...script.start); at = -40; holding = -1; code = link.get('p') || HOUSE; show('pouring')
 }
 function replay() {
   if (at < 0) return void at++
@@ -96,8 +108,8 @@ function replay() {
   // Let it settle before saying what it is.
   if (++at > script.ticks.length + 80) show('served')
 }
-function fresh() { holding = -1; sip = -1; open(); mine.begin([0, -.17, .17]); code = ''; show('yours') }
-function drink() {
+function fresh() { holding = -1; sip = -1; open(); mine.begin([0, -.17, .17], which); code = ''; show('yours') }
+function drain() {
   const v = floats(vessels, V * SIZE); if (busy() || v[3] < 20) return
   holding = -1; blood.mary_grab(bar, vessels, V, -1, 0, 0); from = v[5]; sip = 0; events |= 4; listen(); show(mode)
 }
@@ -107,15 +119,18 @@ const glass = () => { const v = floats(vessels, V * SIZE); return { count: v[3],
 function show(next) {
   mode = next; document.body.dataset.mode = mode; const { count, red } = glass()
   $('#note').hidden = mode === 'yours'
-  $('#hint').textContent = mode === 'served' && count > 20 ? recipe(red) : mode === 'yours' && count < 20 ? 'Bring a bottle up over the glass. The higher you go, the harder it pours.' : mode === 'yours' && count > 200 ? recipe(red) : ''
+  const some = count > drink.pour * .16, empty = count < 20
+  $('#menu').hidden = mode !== 'yours' || !empty || busy()
+  const text = mode === 'served' && !empty || mode === 'yours' && some ? verdict(drink, red) : mode === 'yours' && empty ? `${recipe(drink)} Bring a bottle up over the glass to pour.` : ''
+  if ($('#hint').textContent !== text) $('#hint').textContent = text
   offer()
 }
 function offer() {
-  const full = glass().count > 200 && !busy()
+  const full = glass().count > drink.pour * .16 && !busy()
   $('#drink').hidden = !full; $('#back').hidden = mode !== 'served' || busy(); $('#send').hidden = mode !== 'yours' || !full || mine.empty; $('#watch').hidden = mode !== 'served' || full || busy()
 }
 if (link.get('n')) $('#note').textContent = link.get('n').slice(0, 80)
-$('#drink').onclick = drink; $('#back').onclick = $('#fresh').onclick = fresh; $('#watch').onclick = play
+$('#drink').onclick = drain; $('#back').onclick = $('#fresh').onclick = fresh; $('#watch').onclick = play
 $('#send').onclick = () => { code = mine.code(); $('#sent').textContent = ''; $('#ask').showModal() }
 $('#ask').onclick = e => { if (e.target === $('#ask')) $('#ask').close() }
 $('#ask form').onsubmit = async e => {
@@ -144,9 +159,11 @@ function frame(now) {
   if (n > 2) owed = 0
   const b = floats(bar, 16), u = new Uint32Array(b.buffer, bar, 16), v = floats(vessels, V * SIZE)
   events |= u[3]; u[3] = 0
-  if (node) { node.port.postMessage({ events, set: [Math.min((b[1] + b[2]) / 260, 1), Math.min(v[5] / .13, 1), 0, 0, 1, 0, 1] }); events = 0 }
+  if (node) { node.port.postMessage({ events, set: [Math.min((b[1] + b[2]) / 260, 1), Math.min(v[5] / .13, 1), 0, 0, 1, v[3] > 20 ? drink.left.fizz * (1 - v[4]) + drink.right.fizz * v[4] : 0, 1] }); events = 0 }
   if (++seen % 20 === 0 && mode === 'yours') show(mode)
-  for (let k = 0; k < V; k++) fill.set([v[k * SIZE + 3] / 1500, v[k * SIZE + 4]], k * 2)
+  // Get the other glasses ready while nothing is moving.
+  if (seen % 40 === 0 && mode === 'served' && sip < 0 && turned.size < SHAPES.length) turn(SHAPES.findIndex((_, k) => !turned.has(k)))
+  for (let k = 0; k < V; k++) fill.set([v[k * SIZE + 3] / (k ? 1500 : drink.pour), v[k * SIZE + 4]], k * 2)
   for (let k = 0; k < V; k++) pose.set([v[k * SIZE], v[k * SIZE + 1], Math.sin(v[k * SIZE + 2]), Math.cos(v[k * SIZE + 2])], k * 4)
   draw(new Uint8Array(blood.memory.buffer, drops, DROPS * 48), DROPS, { view, pose, fill, hand, time: now / 1000 % 600, hold: holding === HAND ? 1 : 0 })
   // Trade sharpness for smoothness only if the machine cannot keep up.
@@ -156,4 +173,4 @@ function frame(now) {
 document.body.dataset.ready = ''
 play()
 requestAnimationFrame(t => { last = t; frame(t) })
-if (link.has('test')) Object.assign(window, { mary: { floats, bar, vessels, drops, tick, view, canvas, blood, glass, fresh, get mode() { return mode } } })
+if (link.has('test')) Object.assign(window, { mary: { floats, bar, vessels, drops, tick, view, canvas, blood, glass, fresh, serve, get mode() { return mode } } })
