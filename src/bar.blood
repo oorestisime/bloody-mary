@@ -1,0 +1,275 @@
+/// The bar top: what your hand does to a bottle, and what is in everything.
+namespace mary
+
+/// Sounds asked for since the host last looked, as bits.
+pub const CLINK: u32 = 2
+pub const LIFT: u32 = 128
+
+/// Small steps in each sixtieth of a second.
+pub const STEPS: u64 = 6
+
+/// A glass or bottle. The host reads these, one f32 after another, in this order.
+@repr(C)
+@derive(Copy)
+pub struct Vessel {
+    /// Where the middle of its base is, and its tilt, positive to the right.
+    pub x: f32
+    pub z: f32
+    pub tilt: f32
+    /// Drops in it, and the share of that which is tomato.
+    pub count: f32
+    pub red: f32
+    /// Height of its highest drops above its floor.
+    pub level: f32
+    pub held: f32
+    // Below here only the physics looks.
+    pub vx: f32
+    pub vz: f32
+    pub turn: f32
+    pub hand_x: f32
+    pub hand_z: f32
+    /// Where on the vessel the hand is, and the furthest it has been from where it took hold.
+    pub grip_x: f32
+    pub grip_z: f32
+    pub from: f32
+    pub side: f32
+    pub start_x: f32
+    pub start_z: f32
+}
+
+@repr(C)
+pub struct Bar {
+    pub time: f32
+    /// Drops a second landing in the glass and on the bar.
+    pub into: f32
+    pub onto: f32
+    pub events: u32
+    /// How hard your bare hand is pulling at the drink.
+    pub hold: f32
+    // Physics only.
+    pub to_x: f32
+    pub to_z: f32
+    pub was_x: f32
+    pub was_z: f32
+    pub seed: u32
+    pub had: f32
+    pub loose: f32
+}
+
+@inline @overflow(wrap)
+priv fn chance(mut b: Bar) -> f32 {
+    b.seed = b.seed * 1664525 + 1013904223
+    (b.seed >> 8).to_f32() / 16777216.0
+}
+
+priv fn stand(x: f32) -> Vessel {
+    Vessel { x, z: 0.0, tilt: 0.0, count: 0.0, red: 0.0, level: 0.0, held: 0.0, vx: 0.0, vz: 0.0, turn: 0.0, hand_x: x, hand_z: 0.1, grip_x: 0.0, grip_z: 0.1, from: 0.0, side: 1.0, start_x: x, start_z: 0.1 }
+}
+
+/// Drops a full bottle holds.
+priv fn full(kind: u64) -> f32 { if kind == VODKA { 1750.0 } else if kind == TOMATO { 1500.0 } else { 0.0 } }
+
+/// Set the bar: an empty glass between two full bottles.
+pub fn open(mut b: Bar, mut v: [Vessel], mut drops: [Drop], field: [f32]) {
+    b = Bar { time: 0.0, into: 0.0, onto: 0.0, events: 0, hold: 0.0, to_x: 0.0, to_z: 0.0, was_x: 0.0, was_z: 0.0, seed: 7, had: 0.0, loose: 0.0 }
+    v[GLASS] = stand(0.0)
+    v[VODKA] = stand(-0.17)
+    v[TOMATO] = stand(0.17)
+    let n: u64 = 0
+    for kind in VODKA..VESSELS {
+        let put: f32 = 0.0
+        for j in 0..120 {
+            for i in 0..32 {
+                let x = (i.to_f32() - 16.0 + (if j % 2 == 0 { 0.5 } else { 0.0 })) * GAP
+                let z = bore(kind).floor + 0.0014 + j.to_f32() * GAP * 0.8660254
+                if n < DROPS && put < full(kind) && edge(field, kind, 1, x, z).d < -0.0013 {
+                    drops[n] = Drop { x: v[kind].x + x, z, vx: 0.0, vz: 0.0, red: if kind == TOMATO { 1.0 } else { 0.0 }, home: kind.to_u32(), ox: 0.0, oz: 0.0, rho: 0.0, gx: 0.0, gz: 0.0, gg: 0.0 }
+                    n += 1
+                    put += 1.0
+                }
+            }
+        }
+    }
+    for i in n..DROPS { drops[i].home = SPARE }
+    measure(mut b, mut v, drops)
+}
+
+/// Take hold of a vessel at a point on it. Three takes hold of the drink itself, and a negative
+/// number lets go.
+pub fn grab(mut b: Bar, mut v: [Vessel], which: f32, x: f32, z: f32) {
+    for i in 0..VESSELS { v[i].held = 0.0 }
+    b.hold = 0.0
+    if !(which >= 0.0) { return }
+    b.to_x = x
+    b.to_z = z
+    b.was_x = x
+    b.was_z = z
+    if which > 2.5 {
+        b.hold = 1.0
+        return
+    }
+    let k = which.to_u64()
+    v[k].held = 1.0
+    v[k].grip_x = std.f32.clamp(x - v[k].x, -0.03, 0.03)
+    v[k].grip_z = std.f32.clamp(z - v[k].z, 0.02, bore(k).lip * 0.9)
+    v[k].from = 0.0
+    v[k].hand_x = x
+    v[k].hand_z = v[k].z + v[k].grip_z
+    v[k].start_x = x
+    v[k].start_z = v[k].hand_z
+    b.events = b.events | LIFT
+}
+
+pub fn reach(mut b: Bar, x: f32, z: f32) {
+    b.to_x = std.f32.clamp(x, -0.5, 0.5)
+    b.to_z = std.f32.clamp(z, 0.01, 0.5)
+}
+
+/// Which way a held vessel leans: bring it up and over to the glass and it tips in, further the
+/// higher your hand is, wherever on the bottle you took hold.
+priv fn lean(mut me: Vessel, kind: u64, glass: Vessel) -> f32 {
+    let moved = std.f32.smoothstep(0.012, 0.05, me.from)
+    let sway = std.f32.clamp(-me.vx * 0.22, -0.3, 0.3)
+    if kind == GLASS {
+        if me.tilt.abs() < 0.3 { me.side = if me.hand_x < 0.0 { -1.0 } else { 1.0 } }
+        return me.side * 2.2 * std.f32.smoothstep(0.19, 0.265, me.hand_z) * moved + sway
+    }
+    if me.tilt.abs() < 0.3 { me.side = if me.hand_x < glass.x { 1.0 } else { -1.0 } }
+    let near = 1.0 - std.f32.smoothstep(0.115, 0.17, (glass.x - me.hand_x).abs())
+    me.side * near * moved * 2.15 * std.f32.smoothstep(0.12, 0.25, me.hand_z) + sway
+}
+
+priv fn carry(b: Bar, mut v: [Vessel], k: u64, field: [f32], dt: f32) -> u32 {
+    let me = v[k]
+    let events: u32 = 0
+    let x = me.x
+    let z = me.z
+    let to: f32 = 0.0
+    if me.held == 1.0 {
+        let pull = 1.0 - (-dt * 28.0).exp()
+        me.hand_x += (b.to_x - me.hand_x) * pull
+        me.hand_z += (b.to_z - me.hand_z) * pull
+        me.from = std.f32.max(me.from, std.f32.hypot(me.hand_x - me.start_x, me.hand_z - me.start_z))
+        to = lean(mut me, k, v[GLASS])
+    }
+    let p = motion.sample(motion.Spring { duration: if me.held == 1.0 { 0.24 } else { 0.3 }, bounce: 0.15 }, me.tilt, me.turn, to, dt)
+    me.tilt = p.x
+    me.turn = p.v
+    let s = me.tilt.sin()
+    let c = me.tilt.cos()
+    if me.held == 1.0 {
+        // The hand slides up to the shoulder as it tips, so the mouth stays near it.
+        let up = bore(k).lip * 0.62
+        let gz = me.grip_z + (up - me.grip_z) * std.f32.smoothstep(0.1, 0.9, me.tilt.abs())
+        me.x = me.hand_x - me.grip_x * c - gz * s
+        me.z = me.hand_z + me.grip_x * s - gz * c
+    } else {
+        me.vz -= 7.5 * dt
+        me.z += me.vz * dt
+        for i in 0..VESSELS {
+            let gap = me.x - v[i].x
+            if i != k && v[i].z < 0.1 && v[i].tilt.abs() < 0.4 && gap.abs() < 0.092 { me.x += (if gap < 0.0 { -1.0 } else { 1.0 }) * (if v[i].held == 1.0 { 0.9 } else { 0.3 }) * dt }
+        }
+        me.x = std.f32.clamp(std.f32.clamp(me.x, x - 0.9 * dt, x + 0.9 * dt), -0.32, 0.32)
+    }
+    // Not through the bar.
+    let low = (if k == TOMATO { 0.0405 } else { 0.0355 }) * s.abs() + (if c < 0.0 { -c * bore(k).lip } else { 0.0 })
+    if me.z < low {
+        if me.held == 0.0 && me.vz < -0.15 { events = CLINK }
+        me.z = low
+        me.vz = 0.0
+    }
+    if k != GLASS {
+        // Not through the glass: feel along the underside and ride up over the rim.
+        let g = v[GLASS]
+        let gs = g.tilt.sin()
+        let gc = g.tilt.cos()
+        let up: f32 = 0.0
+        for i in 0..40 {
+            let along = bore(k).lip * (i % 20).to_f32() / 19.0
+            let r = (if along > bore(k).lip * 0.72 { 0.016 } else { 0.038 }) * (if i < 20 { 1.0 } else { -1.0 })
+            let wx = me.x + r * c + along * s - g.x
+            let wz = me.z - r * s + along * c - g.z
+            let lx = wx * gc - wz * gs
+            let lz = wx * gs + wz * gc
+            if lx.abs() < SPAN_R && lz > 0.0 && lz < 0.15 {
+                let e = edge(field, GLASS, 2, lx, lz)
+                if e.d < 0.0 { up = std.f32.max(up, if me.held == 1.0 && lz > 0.1 { 0.151 - lz } else { 0.0 }) }
+            }
+        }
+        me.z += std.f32.min(up, 1.2 * dt)
+        if up > 0.0 { me.hand_z += std.f32.min(up, 1.2 * dt) }
+    }
+    if me.held == 1.0 { me.vz = std.f32.clamp((me.z - z) / dt, -1.0, 1.0) }
+    me.vx += ((me.x - x) / dt - me.vx) * 0.05
+    v[k] = me
+    events
+}
+
+/// Count what is where.
+priv fn measure(mut b: Bar, mut v: [Vessel], drops: [Drop]) {
+    let top: f32 = 0.0
+    let loose: f32 = 0.0
+    for k in 0..VESSELS {
+        v[k].count = 0.0
+        v[k].red = 0.0
+    }
+    for i in 0..DROPS {
+        let d = drops[i]
+        if d.home < LOOSE {
+            let k = d.home.to_u64()
+            v[k].count += 1.0
+            v[k].red += d.red
+            if k == GLASS { top += d.z - v[GLASS].z }
+        } else if d.home == SPILT { loose += 1.0 }
+    }
+    for k in 0..VESSELS { v[k].red = v[k].red / std.f32.max(v[k].count, 1.0) }
+    // A settled drink is twice as deep as its middle.
+    v[GLASS].level = std.f32.clamp((top / std.f32.max(v[GLASS].count, 1.0) - 0.0125) * 2.0, 0.0, 0.14)
+    b.into += (std.f32.max(v[GLASS].count - b.had, 0.0) * 60.0 - b.into) * 0.25
+    b.onto += (std.f32.max(loose - b.loose, 0.0) * 60.0 - b.onto) * 0.25
+    b.had = v[GLASS].count
+    b.loose = loose
+}
+
+/// Bottles left standing fill themselves. Nobody has ever seen it happen. Spills dry.
+priv fn restock(mut b: Bar, v: [Vessel], mut drops: [Drop]) {
+    let owed: [u32; 2] = [0, 0]
+    for k in VODKA..VESSELS {
+        if v[k].held == 0.0 && v[k].tilt.abs() < 0.05 && v[k].z < 0.001 && v[k].count < full(k) { owed[k - 1] = 2 }
+    }
+    // Spares are always at the back.
+    for n in 0..4u64 {
+        let i = DROPS - 1 - n
+        let k: u64 = if owed[0] > 0 { VODKA } else { TOMATO }
+        if owed[k - 1] > 0 && drops[i].home == SPARE {
+            owed[k - 1] -= 1
+            let x = v[k].x + (chance(mut b) - 0.5) * 0.06
+            let z = v[k].z + 0.018 + 0.02 * chance(mut b)
+            drops[i] = Drop { x, z, vx: 0.0, vz: 0.0, red: if k == TOMATO { 1.0 } else { 0.0 }, home: k.to_u32(), ox: 0.0, oz: 0.0, rho: 0.0, gx: 0.0, gz: 0.0, gg: 0.0 }
+        }
+    }
+    for i in 0..DROPS {
+        // A puddle is a drop deep and spreads towards you as well as sideways.
+        if drops[i].home == SPILT && chance(mut b) < (if drops[i].z > 0.0045 { 0.06 } else { 0.005 + 0.6 * drops[i].x * drops[i].x }) { drops[i].home = SPARE }
+    }
+}
+
+/// A sixtieth of a second.
+pub fn tick(mut b: Bar, mut v: [Vessel], mut drops: [Drop], mut spare: [Drop], mut starts: [u32], mut pairs: [Pair], field: [f32]) {
+    let dt = 1.0 / 60.0 / STEPS.to_f32()
+    let hand = Pull { x: b.to_x, z: b.to_z, vx: std.f32.clamp((b.to_x - b.was_x) * 60.0, -2.0, 2.0), vz: std.f32.clamp((b.to_z - b.was_z) * 60.0, -2.0, 2.0), hold: b.hold }
+    b.was_x = b.to_x
+    b.was_z = b.to_z
+    b.time += 1.0 / 60.0
+    for _i in 0..STEPS {
+        let was: [Vessel; 3] = [v[0], v[1], v[2]]
+        for k in 0..VESSELS { b.events = b.events | carry(b, mut v, k, field, dt) }
+        let poses: [Pose; 3] = [pose(was[0], v[0], dt), pose(was[1], v[1], dt), pose(was[2], v[2], dt)]
+        flow(mut drops, mut spare, mut starts, mut pairs, field, poses, hand, dt)
+    }
+    restock(mut b, v, mut drops)
+    measure(mut b, mut v, drops)
+}
+
+priv fn pose(was: Vessel, v: Vessel, dt: f32) -> Pose { Pose { x: v.x, z: v.z, s: v.tilt.sin(), c: v.tilt.cos(), vx: (v.x - was.x) / dt, vz: (v.z - was.z) / dt, spin: (v.tilt - was.tilt) / dt } }

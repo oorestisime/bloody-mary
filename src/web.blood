@@ -1,53 +1,23 @@
 /// The browser's side of the door. The host owns the memory; every call borrows it.
 namespace mary
 
-@export("mary_new")
-pub fn web_new(mut n: Night) { n = Night.new() }
+@export("mary_turn")
+pub fn web_turn(mut field: [f32]) { turn(mut field) }
 
-@export("mary_act")
-pub fn web_act(mut n: Night, held: f32, looking: f32) { act(mut n, held, looking) }
-
-@export("mary_call")
-pub fn web_call(mut n: Night) { call(mut n) }
-
-@export("mary_serve")
-pub fn web_serve(mut n: Night) { serve(mut n) }
-
-/// One fixed step of the night and of the drink in front of you.
-@export("mary_tick")
-pub fn web_tick(mut n: Night, mut cells: [Cell], mut old: [Cell], mut dye: [Dye], mut was: [Dye], mut beads: [Bubble], dt: f32) {
-    if cells.len() < W * H || old.len() < W * H || dye.len() < DW * DH || was.len() < DW * DH { return }
-    if !(dt > 0.0) || dt > 0.05 { return }
-    let had = n.level > 0.0
-    tick(mut n, dt)
-    if n.level <= 0.0 {
-        if had {
-            for i in 0..W * H { cells[i] = Cell { u: 0.0, v: 0.0, p: 0.0, wet: 0.0 } }
-            for i in 0..DW * DH { dye[i] = Dye { absinthe: 0.0, cloud: 0.0 } }
-            for b in mut beads { b.r = 0.0 }
-        }
-        return
-    }
-    let landing = n.thick > 0.0 && n.foot <= std.f32.max(n.level, n.head) + 0.001
-    if !had {
-        // The first splash is all one thing.
-        for i in 0..DW * DH { dye[i] = Dye { absinthe: 1.0 - n.stream, cloud: 0.0 } }
-    }
-    stir(mut cells, mut old, mut dye, mut was, Pour {
-        surface: n.level, share: n.share
-        force: if landing { n.thick } else { 0.0 }
-        x: if n.stream == 1.0 { 0.03 } else { -0.03 }
-        kind: 1.0 - n.stream, time: n.clock, dt
-    })
-    fizz(mut beads, cells, n.level, n.fizz * (1.0 - n.share), n.clock, dt)
+@export("mary_open")
+pub fn web_open(mut b: Bar, mut v: [Vessel], mut drops: [Drop], field: [f32]) {
+    if v.len() >= VESSELS && drops.len() >= DROPS && field.len() >= VESSELS * SR * SZ * 4 { open(mut b, mut v, mut drops, field) }
 }
 
-/// Pack the dye into bytes for a texture: absinthe, cloud.
-@export("mary_paint")
-pub fn web_paint(dye: [Dye], mut out: [u8]) {
-    if out.len() < dye.len() * 2 { return }
-    for i in 0..dye.len() {
-        out[i * 2] = (std.f32.clamp(dye[i].absinthe, 0.0, 1.0) * 255.0).to_u8()
-        out[i * 2 + 1] = (std.f32.clamp(dye[i].cloud, 0.0, 1.0) * 255.0).to_u8()
-    }
+@export("mary_grab")
+pub fn web_grab(mut b: Bar, mut v: [Vessel], which: f32, x: f32, z: f32) { if v.len() >= VESSELS { grab(mut b, mut v, which, x, z) } }
+
+@export("mary_reach")
+pub fn web_reach(mut b: Bar, x: f32, z: f32) { reach(mut b, x, z) }
+
+/// A sixtieth of a second of everything on the bar.
+@export("mary_tick")
+pub fn web_tick(mut b: Bar, mut v: [Vessel], mut drops: [Drop], mut spare: [Drop], mut starts: [u32], mut pairs: [Pair], field: [f32]) {
+    if v.len() < VESSELS || drops.len() < DROPS || spare.len() < DROPS || starts.len() < CELLS + 2 || pairs.len() < PAIRS || field.len() < VESSELS * SR * SZ * 4 { return }
+    tick(mut b, mut v, mut drops, mut spare, mut starts, mut pairs, field)
 }

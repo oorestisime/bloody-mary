@@ -1,0 +1,311 @@
+/// The drink: thousands of drops that push each other apart, stick together, and carry tomato.
+/// Position-based fluid, solved in small steps.
+namespace mary
+
+/// Distance between resting drops, and how far one feels another.
+pub const GAP: f32 = 0.0031
+pub const REACH: f32 = 0.0062
+/// How close a drop's centre comes to a wall.
+priv const SKIN: f32 = 0.0013
+pub const DROPS: u64 = 7000
+pub const PAIRS: u64 = 110000
+
+/// Where a drop is: inside vessel 0, 1 or 2, loose, spare, or lying on the bar, where it runs
+/// past the foot of a glass instead of piling up against it.
+pub const LOOSE: u32 = 3
+pub const SPARE: u32 = 4
+pub const SPILT: u32 = 5
+
+priv const EASE: f32 = 0.3
+priv const PASSES: u64 = 2
+priv const THICK: f32 = 0.03
+priv const COLS: u64 = 208
+priv const ROWS: u64 = 112
+pub const CELLS: u64 = 23296
+/// The grid starts here; drops that leave it are spare again.
+priv const LEFT: f32 = -0.64
+priv const UNDER: f32 = -0.02
+
+@repr(C)
+@derive(Copy)
+pub struct Drop {
+    pub x: f32
+    pub z: f32
+    pub vx: f32
+    pub vz: f32
+    /// Share of it that is tomato.
+    pub red: f32
+    pub home: u32
+    // Scratch for the solver: where it was, how squeezed it is, where it is being pushed.
+    pub ox: f32
+    pub oz: f32
+    pub rho: f32
+    pub gx: f32
+    pub gz: f32
+    pub gg: f32
+}
+
+/// Two drops in reach of each other: which, how close (1 touching, 0 out of reach), which way.
+@repr(C)
+@derive(Copy)
+pub struct Pair { pub a: u32, pub b: u32, pub w: f32, pub nx: f32, pub nz: f32 }
+
+/// Where a vessel is this instant, and how it is moving.
+@derive(Copy)
+pub struct Pose { pub x: f32, pub z: f32, pub s: f32, pub c: f32, pub vx: f32, pub vz: f32, pub spin: f32 }
+
+/// A hand in the liquid: where, and how hard it pulls.
+@derive(Copy)
+pub struct Pull { pub x: f32, pub z: f32, pub vx: f32, pub vz: f32, pub hold: f32 }
+
+@inline
+priv fn cell(d: Drop) -> u64 {
+    if d.home == SPARE { return CELLS }
+    let i = ((d.x - LEFT) / REACH).to_u64()
+    let j = ((d.z - UNDER) / REACH).to_u64()
+    j * COLS + i
+}
+
+/// Put the drops in grid order, spares last. Returns how many are in play.
+priv fn sort(mut drops: [Drop], mut spare: [Drop], mut starts: [u32]) -> u64 {
+    for i in 0..CELLS + 2 { starts[i] = 0 }
+    for i in 0..DROPS {
+        let d = drops[i]
+        spare[i] = d
+        starts[cell(d) + 1] += 1
+    }
+    for i in 0..CELLS + 1 { starts[i + 1] += starts[i] }
+    let live = starts[CELLS].to_u64()
+    for i in 0..DROPS {
+        let d = spare[i]
+        let c = cell(d)
+        drops[starts[c].to_u64()] = d
+        starts[c] += 1
+    }
+    // Each start has been pushed to its end; that is the next cell's start.
+    live
+}
+
+@inline
+priv fn meet(drops: [Drop], mut pairs: [Pair], mut n: u64, a: u64, from: u64, to: u64) {
+    let d = drops[a]
+    for b in from..to {
+        let dx = drops[b].x - d.x
+        let dz = drops[b].z - d.z
+        let r2 = dx * dx + dz * dz
+        if r2 < REACH * REACH && n < PAIRS {
+            // Drops in different places have glass between them, and what lies on the bar is out of
+            // the way of what is still falling.
+            let e = drops[b].home
+            if e == d.home || (e == LOOSE && d.home < LOOSE) || (d.home == LOOSE && e < LOOSE) {
+                let r = std.f32.max(r2.sqrt(), 0.00001)
+                pairs[n] = Pair { a: a.to_u32(), b: b.to_u32(), w: 1.0 - r / REACH, nx: dx / r, nz: dz / r }
+                n += 1
+            }
+        }
+    }
+}
+
+priv fn neighbours(drops: [Drop], mut pairs: [Pair], ends: [u32], live: u64) -> u64 {
+    let n: u64 = 0
+    for a in 0..live {
+        let c = cell(drops[a])
+        meet(drops, mut pairs, mut n, a, a + 1, ends[c + 1 - 1].to_u64())
+        if (c + 1) % COLS != 0 { meet(drops, mut pairs, mut n, a, ends[c].to_u64(), ends[c + 1].to_u64()) }
+        if c + COLS + 1 < CELLS && c % COLS != 0 { meet(drops, mut pairs, mut n, a, ends[c + COLS - 2].to_u64(), ends[c + COLS + 1].to_u64()) }
+    }
+    n
+}
+
+/// How crowded a drop is in a resting drink: a triangular lattice, `GAP` apart.
+priv fn rest() -> f32 {
+    let sum: f32 = 1.0
+    for j in 0..7 {
+        for i in 0..7 {
+            let row = j.to_f32() - 3.0
+            let x = (i.to_f32() - 3.0 + (if j % 2 == 0 { 0.5 } else { 0.0 })) * GAP
+            let r = std.f32.hypot(x, row * GAP * 0.8660254)
+            if r > 0.00001 && r < REACH { sum += (1.0 - r / REACH) * (1.0 - r / REACH) }
+        }
+    }
+    sum
+}
+
+/// Move drops apart where they crowd, and in the air a little together where they are thin.
+priv fn relax(mut drops: [Drop], mut pairs: [Pair], n: u64, live: u64, full: f32) {
+    let k = 2.0 / (REACH * full)
+    for i in 0..live {
+        drops[i].rho = 1.0
+        drops[i].gx = 0.0
+        drops[i].gz = 0.0
+        drops[i].gg = 0.0
+    }
+    for i in 0..n {
+        let p = pairs[i]
+        let a = p.a.to_u64()
+        let b = p.b.to_u64()
+        let da = drops[a]
+        let db = drops[b]
+        let dx = db.x - da.x
+        let dz = db.z - da.z
+        let r = std.f32.max((dx * dx + dz * dz).sqrt(), 0.00001)
+        let w = std.f32.max(1.0 - r / REACH, 0.0)
+        let nx = dx / r
+        let nz = dz / r
+        pairs[i].w = w
+        pairs[i].nx = nx
+        pairs[i].nz = nz
+        let g = w * k
+        drops[a].rho = da.rho + w * w
+        drops[b].rho = db.rho + w * w
+        drops[a].gx = da.gx + g * nx
+        drops[a].gz = da.gz + g * nz
+        drops[b].gx = db.gx - g * nx
+        drops[b].gz = db.gz - g * nz
+        drops[a].gg = da.gg + g * g
+        drops[b].gg = db.gg + g * g
+    }
+    for i in 0..live {
+        let d = drops[i]
+        let over = d.rho / full - 1.0
+        // Correcting all of it at once would overshoot, because every neighbour does the same.
+        let c = if over > 0.0 { over * EASE } else if d.home == LOOSE { std.f32.max(over, -0.5) * 0.02 } else { 0.0 }
+        drops[i].rho = c / (d.gx * d.gx + d.gz * d.gz + d.gg + 3000.0)
+        drops[i].gx = 0.0
+        drops[i].gz = 0.0
+    }
+    for i in 0..n {
+        let p = pairs[i]
+        let a = p.a.to_u64()
+        let b = p.b.to_u64()
+        // The last term keeps drops from pairing up under the pull.
+        let m = (drops[a].rho + drops[b].rho) * p.w * k + 0.000004 * p.w * p.w * p.w * p.w
+        drops[a].gx -= m * p.nx
+        drops[a].gz -= m * p.nz
+        drops[b].gx += m * p.nx
+        drops[b].gz += m * p.nz
+    }
+    let most = GAP * 0.4
+    for i in 0..live {
+        drops[i].x += std.f32.clamp(drops[i].gx, -most, most)
+        drops[i].z += std.f32.clamp(drops[i].gz, -most, most)
+    }
+}
+
+/// Put a drop back on its side of a wall, and stop it moving through: `n` points where it may not go.
+@inline
+priv fn stop(mut d: Drop, p: Pose, nx: f32, nz: f32, deep: f32) {
+    let wx = p.vx + p.spin * (d.z - p.z)
+    let wz = p.vz - p.spin * (d.x - p.x)
+    d.x -= nx * deep
+    d.z -= nz * deep
+    let into = (d.vx - wx) * nx + (d.vz - wz) * nz
+    if into > 0.0 {
+        d.vx -= nx * into
+        d.vz -= nz * into
+    }
+}
+
+/// Keep drops in what holds them and out of what does not.
+priv fn contain(mut drops: [Drop], live: u64, field: [f32], poses: [Pose]) {
+    for i in 0..live {
+        let d = drops[i]
+        for k in 0..VESSELS {
+            let p = poses[k]
+            let dx = d.x - p.x
+            let dz = d.z - p.z
+            let x = dx * p.c - dz * p.s
+            let z = dx * p.s + dz * p.c
+            let b = bore(k)
+            if d.home == k.to_u32() {
+                if z > b.lip + 0.003 { d.home = LOOSE } else {
+                    if k != GLASS && z > b.lip * 0.8 {
+                        // Air has to get in as the drink gets out, so a neck only lets so much by.
+                        let out = (d.vx - p.vx - p.spin * dz) * p.s + (d.vz - p.vz + p.spin * dx) * p.c
+                        let most = (if k == VODKA { 0.17 } else { 0.115 }) * (1.25 - 0.75 * p.c)
+                        if out > most {
+                            d.vx -= (out - most) * p.s
+                            d.vz -= (out - most) * p.c
+                        }
+                    }
+                    let e = edge(field, k, 1, x, z)
+                    if e.d > -SKIN { stop(mut d, p, e.nx * p.c + e.nz * p.s, e.nz * p.c - e.nx * p.s, e.d + SKIN) }
+                }
+            } else if d.home == LOOSE && x.abs() < SPAN_R && z > -0.01 && z < b.lip + 0.01 {
+                if x.abs() < b.r - 0.0005 && z > b.lip - 0.012 && z < b.lip + 0.001 { d.home = k.to_u32() } else {
+                    let e = edge(field, k, 2, x, z)
+                    if e.d < SKIN { stop(mut d, p, -e.nx * p.c - e.nz * p.s, e.nx * p.s - e.nz * p.c, SKIN - e.d) }
+                }
+            }
+        }
+        if d.home >= LOOSE && d.z < SKIN {
+            d.z = SKIN
+            d.vz = std.f32.max(d.vz, 0.0)
+            d.home = SPILT
+            // The bar drags at what runs along it.
+            d.vx *= 0.86
+        } else if d.home == SPILT && d.z > 0.02 { d.home = LOOSE }
+        if !(d.x.abs() < 0.62) || !(d.z < 0.64) || !(d.z > -0.015) { d.home = SPARE }
+        drops[i] = d
+    }
+}
+
+/// One small step.
+pub fn flow(mut drops: [Drop], mut spare: [Drop], mut starts: [u32], mut pairs: [Pair], field: [f32], poses: [Pose], hand: Pull, dt: f32) {
+    for i in 0..DROPS {
+        let d = drops[i]
+        if d.home != SPARE {
+            // Tomato is the heavier, so it falls through vodka.
+            d.vz -= 7.5 * (0.9 + 0.35 * d.red) * dt
+            if hand.hold > 0.0 {
+                let dx = hand.x - d.x
+                let dz = hand.z - d.z
+                let r = std.f32.hypot(dx, dz)
+                let w = hand.hold * (1.0 - std.f32.smoothstep(0.05, 0.17, r))
+                // It comes to your hand, and turns there.
+                d.vx += (dx * 700.0 + dz * 90.0 + (hand.vx - d.vx) * 11.0) * w * dt
+                d.vz += (dz * 700.0 - dx * 90.0 + (hand.vz - d.vz) * 11.0 + 8.5) * w * dt
+            }
+            let v = std.f32.hypot(d.vx, d.vz)
+            if v > 2.6 {
+                d.vx *= 2.6 / v
+                d.vz *= 2.6 / v
+            }
+            drops[i] = d
+        }
+    }
+    let live = sort(mut drops, mut spare, mut starts)
+    let n = neighbours(drops, mut pairs, starts, live)
+    for i in 0..live {
+        drops[i].ox = drops[i].x
+        drops[i].oz = drops[i].z
+        drops[i].x += drops[i].vx * dt
+        drops[i].z += drops[i].vz * dt
+    }
+    let full = rest()
+    for _i in 0..PASSES { relax(mut drops, mut pairs, n, live, full) }
+    for i in 0..live {
+        drops[i].vx = (drops[i].x - drops[i].ox) / dt
+        drops[i].vz = (drops[i].z - drops[i].oz) / dt
+    }
+    contain(mut drops, live, field, poses)
+    // Neighbours drag each other along, and rub their colours together.
+    for i in 0..n {
+        let p = pairs[i]
+        let a = p.a.to_u64()
+        let b = p.b.to_u64()
+        let dvx = drops[b].vx - drops[a].vx
+        let dvz = drops[b].vz - drops[a].vz
+        let rub = std.f32.min((0.25 + 5.0 * (dvx.abs() + dvz.abs())) * p.w * dt, 0.2)
+        let mix = (drops[b].red - drops[a].red) * rub
+        drops[a].red += mix
+        drops[b].red -= mix
+        // Closing speed is damped hardest: that is what makes it wet and not sand.
+        let near = std.f32.min(dvx * p.nx + dvz * p.nz, 0.0) * 0.12 * p.w
+        let m = THICK * p.w
+        drops[a].vx += dvx * m + p.nx * near
+        drops[a].vz += dvz * m + p.nz * near
+        drops[b].vx -= dvx * m + p.nx * near
+        drops[b].vz -= dvz * m + p.nz * near
+    }
+}

@@ -1,9 +1,0 @@
-#!/bin/sh
-# Every plate at full quality. About 45 minutes on a 16-thread CPU.
-set -eu
-here=$(cd "$(dirname "$0")" && pwd); out="$here/out"
-"$here/go" "$out" 1 0.6 down:ac down:a down:c
-for k in absinthe champagne opal foam; do "$here/go" "$out" 1 0.6 $(seq -f "bowl:$k,%g" 1 12); done
-"$here/go" "$out" 1 0.6 bowl:absinthe,0
-for k in absinthe champagne; do "$here/go" "$out" 1 0.5 $(seq -f "lift:$k,%g" 0 13); done
-"$here/go" "$out" 1 0.6 her:0 her:8 caught her:4 her:2 her:6 her:1 her:3 her:5 her:7 her:dawn

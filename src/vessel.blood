@@ -1,0 +1,148 @@
+/// Glasses and bottles: turned shapes, and signed distances to them. Lengths are metres.
+namespace mary
+
+pub const GLASS: u64 = 0
+pub const VODKA: u64 = 1
+pub const TOMATO: u64 = 2
+pub const VESSELS: u64 = 3
+
+/// Distance-field texels across and up, four numbers each: to the glass itself, to the space
+/// inside it (open at the top), to the whole vessel as one solid, and a spare.
+pub const SR: u64 = 160
+pub const SZ: u64 = 480
+pub const SPAN_R: f32 = 0.056
+pub const BASE: f32 = -0.012
+
+/// Height the distance field covers.
+pub fn span(kind: u64) -> f32 { if kind == GLASS { 0.2 } else if kind == VODKA { 0.34 } else { 0.28 } }
+
+/// Floor of the inside, height of the lip, and inside radius there.
+@derive(Copy)
+pub struct Bore { pub floor: f32, pub lip: f32, pub r: f32 }
+pub fn bore(kind: u64) -> Bore {
+    if kind == GLASS { Bore { floor: 0.0125, lip: 0.15, r: 0.0383 } }
+    else if kind == VODKA { Bore { floor: 0.012, lip: 0.3, r: 0.0098 } }
+    else { Bore { floor: 0.007, lip: 0.235, r: 0.0172 } }
+}
+
+/// The cross-section of the glass wall, from the middle of the underside, up the outside, over the
+/// lip and down the inside to the middle of the floor. Pairs of radius and height.
+priv fn outline(kind: u64) -> Vec<f32> {
+    if kind == GLASS {
+        [0.0, 0.0, 0.029, 0.0, 0.0338, 0.0006, 0.0346, 0.006, 0.0356, 0.03, 0.0372, 0.07, 0.0404, 0.147, 0.0405, 0.1502, 0.0383, 0.1502, 0.0382, 0.147, 0.035, 0.07, 0.0334, 0.03, 0.0328, 0.0165, 0.0295, 0.0128, 0.0, 0.0125]
+    } else if kind == VODKA {
+        [0.0, 0.005, 0.02, 0.0045, 0.029, 0.0, 0.0362, 0.0004, 0.0372, 0.005, 0.0372, 0.03, 0.0372, 0.185, 0.0368, 0.202, 0.031, 0.217, 0.0195, 0.226, 0.0145, 0.236, 0.0136, 0.25, 0.0136, 0.281, 0.0158, 0.282, 0.0158, 0.2925, 0.0136, 0.2935, 0.0134, 0.3004, 0.0098, 0.3004, 0.0098, 0.25, 0.0106, 0.234, 0.0155, 0.2235, 0.028, 0.214, 0.0336, 0.2, 0.034, 0.184, 0.034, 0.03, 0.034, 0.016, 0.0315, 0.0125, 0.0, 0.012]
+    } else {
+        [0.0, 0.0025, 0.03, 0.0, 0.0398, 0.0, 0.0418, 0.004, 0.0418, 0.03, 0.0418, 0.128, 0.0405, 0.146, 0.033, 0.168, 0.0245, 0.187, 0.0212, 0.203, 0.0206, 0.22, 0.0232, 0.2235, 0.0232, 0.2335, 0.0215, 0.2354, 0.0176, 0.2354, 0.0172, 0.222, 0.0178, 0.203, 0.0212, 0.185, 0.0298, 0.1655, 0.0372, 0.145, 0.0385, 0.127, 0.0385, 0.03, 0.0385, 0.0115, 0.0355, 0.0075, 0.0, 0.007]
+    }
+}
+
+/// Cut the corners off, keeping both ends, until the outline is a smooth curve.
+priv fn smooth(move p: Vec<f32>) -> Vec<f32> {
+    for _pass in 0..3 {
+        let q: Vec<f32> = []
+        let n = p.len() / 2
+        q.push(p[0])
+        q.push(p[1])
+        for i in 0..n - 1 {
+            let a = p[i * 2]
+            let b = p[i * 2 + 1]
+            let c = p[i * 2 + 2]
+            let d = p[i * 2 + 3]
+            q.push(a * 0.75 + c * 0.25)
+            q.push(b * 0.75 + d * 0.25)
+            q.push(a * 0.25 + c * 0.75)
+            q.push(b * 0.25 + d * 0.75)
+        }
+        q.push(p[n * 2 - 2])
+        q.push(p[n * 2 - 1])
+        p = q
+    }
+    p
+}
+
+/// Index of the outline's highest point: outside before it, inside after.
+priv fn crest(p: [f32]) -> u64 {
+    let best: u64 = 0
+    for i in 0..p.len() / 2 { if p[i * 2 + 1] >= p[best * 2 + 1] { best = i } }
+    best
+}
+
+/// Signed distance to the shape the outline encloses with the axis, negative inside.
+priv fn distance(p: [f32], r: f32, z: f32) -> f32 {
+    let near: f32 = 1.0
+    let inside = false
+    let n = p.len() / 2
+    for i in 0..n - 1 {
+        let ax = p[i * 2]
+        let az = p[i * 2 + 1]
+        let ex = p[i * 2 + 2] - ax
+        let ez = p[i * 2 + 3] - az
+        let wx = r - ax
+        let wz = z - az
+        let t = std.f32.clamp((wx * ex + wz * ez) / (ex * ex + ez * ez + 0.0000000001), 0.0, 1.0)
+        let dx = wx - ex * t
+        let dz = wz - ez * t
+        near = std.f32.min(near, dx * dx + dz * dz)
+        // Count the outline's crossings on the way out from here to large radius.
+        if (az > z) != (az + ez > z) && r < ax + ex * (z - az) / ez { inside = !inside }
+    }
+    if inside { -near.sqrt() } else { near.sqrt() }
+}
+
+/// Fill `field` with distances to every vessel.
+pub fn turn(mut field: [f32]) {
+    if field.len() < VESSELS * SR * SZ * 4 { return }
+    for kind in 0..VESSELS {
+        let wall = smooth(outline(kind))
+        let top = crest(wall)
+        let lip = wall[top * 2 + 1]
+        // Straight up out of the mouth, so nothing stops a drink leaving.
+        let hollow: Vec<f32> = [0.0, lip + 0.05, wall[top * 2 + 2], lip + 0.05]
+        for i in top + 1..wall.len() / 2 {
+            hollow.push(wall[i * 2])
+            hollow.push(wall[i * 2 + 1])
+        }
+        let hull: Vec<f32> = []
+        for i in 0..top + 1 {
+            hull.push(wall[i * 2])
+            hull.push(wall[i * 2 + 1])
+        }
+        hull.push(0.0)
+        hull.push(lip)
+        for j in 0..SZ {
+            let z = BASE + (j.to_f32() + 0.5) / 480.0 * span(kind)
+            for i in 0..SR {
+                let r = (i.to_f32() + 0.5) / 160.0 * SPAN_R
+                let k = ((kind * SZ + j) * SR + i) * 4
+                field[k] = distance(wall, r, z)
+                field[k + 1] = distance(hollow, r, z)
+                field[k + 2] = distance(hull, r, z)
+            }
+        }
+    }
+}
+
+/// A distance and the way straight out, both in the vessel's own upright frame.
+@derive(Copy)
+pub struct Edge { pub d: f32, pub nx: f32, pub nz: f32 }
+
+/// Look up channel `which` at a point.
+@inline
+pub fn edge(field: [f32], kind: u64, which: u64, x: f32, z: f32) -> Edge {
+    let gx = std.f32.clamp(x.abs() / SPAN_R * 160.0 - 0.5, 0.0, 158.99)
+    let gz = std.f32.clamp((z - BASE) / span(kind) * 480.0 - 0.5, 0.0, 478.99)
+    let i = gx.to_u64()
+    let j = gz.to_u64()
+    let fx = gx - i.to_f32()
+    let fz = gz - j.to_f32()
+    let k = ((kind * SZ + j) * SR + i) * 4 + which
+    let a = field[k]
+    let b = field[k + 4]
+    let c = field[k + SR * 4]
+    let e = field[k + SR * 4 + 4]
+    let nx = ((b - a) * (1.0 - fz) + (e - c) * fz) * 160.0 / SPAN_R
+    let nz = ((c - a) * (1.0 - fx) + (e - b) * fx) * 480.0 / span(kind)
+    let n = std.f32.max(std.f32.hypot(nx, nz), 0.0001)
+    Edge { d: (a * (1.0 - fx) + b * fx) * (1.0 - fz) + (c * (1.0 - fx) + e * fx) * fz, nx: (if x < 0.0 { -nx } else { nx }) / n, nz: nz / n }
+}

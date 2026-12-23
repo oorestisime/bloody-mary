@@ -1,6 +1,0 @@
-#!/bin/sh
-# art/go OUT K Q plate... : render plates with Baku (headless Blender).
-set -eu
-cd "$(dirname "$0")/.."; out=$1 k=$2 q=$3; shift 3; mkdir -p "$out"
-list=$(printf '"%s",' "$@"); 
-ba --session mary script art/render.js --timeout_ms 3400000 --root "$PWD" --module_paths "$PWD/art" --params "{\"out\":\"$out\",\"fonts\":\"$PWD/art/fonts\",\"k\":$k,\"q\":$q,\"what\":[${list%,}]}" > "$out/log.json" || { grep -o '"error".*' "$out/log.json" | head -c 900; exit 1; }

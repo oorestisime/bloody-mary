@@ -2,6 +2,16 @@
 /// the module on the audio thread.
 namespace mary
 
+pub const STEP: u32 = 1
+pub const GULP: u32 = 4
+pub const BREATH: u32 = 16
+pub const SCREAM: u32 = 32
+pub const BELL: u32 = 64
+pub const WHISPER: u32 = 256
+pub const SPILL: u32 = 512
+pub const PLAY: f32 = 1.0
+pub const CAUGHT: f32 = 3.0
+
 priv const RATE: f32 = 48000.0
 /// Four delay lines for the room, one after another in the tail buffer.
 pub const TAIL: u64 = 16384

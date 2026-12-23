@@ -1,235 +1,313 @@
-// Draws the bar. Every picture is a path-traced plate from one camera; positions are on its image
-// plane. The simulation decides, pixel by pixel, which plate of the drink shows through the glass.
-const VERT = `#version 300 es
-in vec2 at; out vec2 uv; void main(){ uv = at*.5+.5; gl_Position = vec4(at,0,1); }`
+// Draws the bar at the screen's own resolution: drops are splatted into a smooth field, and one
+// full-screen pass turns that field, and the distance to each vessel, into liquid and glass.
+const FULL = `#version 300 es
+void main(){ vec2 q=vec2((gl_VertexID<<1)&2,gl_VertexID&2); gl_Position=vec4(q*2.-1.,0,1); }`
 
-const FRAG = `#version 300 es
-precision highp float; precision highp int;
-in vec2 uv; out vec4 color;
-uniform sampler2D up, down, downTo, absinthe, champagne, opal, foam, dye, rest0, rest1, liftA, liftB, writing, marks;
-uniform vec4 view;              // centre x, y, height, aspect
-uniform float gone, gaze, swap, level, head, lamp, time, ink, rows, fear, still, dawn;
-uniform vec4 box0, box1, boxA, boxB; // sprite windows: x0, y0, width, height
-uniform vec4 poseA, poseB;      // mouth of the plate, cos and sin of what is left to turn
-uniform vec2 mouth;             // where the mouth is now
-uniform float lifted, between, restA, restC;
-uniform vec4 stream;            // top, foot, thickness, side
-uniform vec4 board;             // the written patch: x0, y0, width, height
-const vec4 UP = vec4(-.47,-.3,.94,.56), DOWN = vec4(-.52,-1.,1.04,.98), BOWL = vec4(-.052,-.54,.104,.245);
-const float EYE=.36, FLOOR=.036, DEPTH=.134, WIDE=.0295, FAR=.62;
+const DROP = `#version 300 es
+layout(location=0) in vec4 at; layout(location=1) in float red; layout(location=2) in uint home;
+uniform vec4 view; uniform float size, lying; out vec2 q; flat out vec4 what;
+void main(){
+  q=vec2(gl_VertexID&1,gl_VertexID>>1)*2.-1.;
+  float fast=length(at.zw), pull=home==3u?min(fast*.9,1.6):0.;
+  vec2 along=fast>.01?at.zw/fast:vec2(1,0), off=q*size*vec2(1.+pull,1.-.22*pull);
+  vec2 p=at.xy+along*off.x+vec2(-along.y,along.x)*off.y;
+  // Loose and held, and how much of each is tomato. The widest layer has what is on the bar instead of held.
+  float a=home==3u?1.:0., b=lying>.5?(home==5u?1.:0.):(home<3u?1.:0.); what=vec4(a,b,a*red,b*red);
+  gl_Position=home==4u?vec4(2,2,2,1):vec4((p-view.xy)/(view.z*vec2(view.w,1.))*2.,0,1);
+}`
+const SPLAT = `#version 300 es
+precision highp float; in vec2 q; flat in vec4 what; out vec4 o;
+void main(){ float r=dot(q,q); if(r>1.) discard; float w=(1.-r)*(1.-r); o=what*w; }`
 
-float hash(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }
-float noise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
-  return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y); }
-float fbm(vec2 p){ float a=.5,s=0.; for(int i=0;i<5;i++){ s+=a*noise(p); p=p*2.03+7.1; a*=.5; } return s; }
-vec2 into(vec4 w, vec2 p){ vec2 q=(p-w.xy)/w.zw; return vec2(q.x,1.-q.y); }
-float inside(vec2 q, float soft){ vec2 a=smoothstep(vec2(0),vec2(soft),q)*smoothstep(vec2(0),vec2(soft),1.-q); return a.x*a.y; }
+const SCENE = `#version 300 es
+precision highp float; precision highp sampler2DArray;
+out vec4 color;
+uniform sampler2D sharp, soft, wide, print, turned; uniform sampler2DArray shape;
+uniform vec4 view; uniform vec2 res; uniform float hold; uniform vec2 hand;
+uniform vec4 pose[3];   // x, z, sin, cos
+uniform vec4 span[3];   // height covered, lip, radius at the lip, which label
+uniform vec2 fill[3];   // how full, how red
+const float R=.056, BASE=-.012, BACK=.030;
 
-vec3 room(vec2 p){
-  vec2 u=into(UP,p), d=into(DOWN,p);
-  vec3 a=textureLod(up,clamp(u,.001,.999),(1.-gaze)*2.6).rgb*inside(u,.03);
-  float lod=gaze*3.2;
-  vec3 b=mix(textureLod(down,clamp(d,.001,.999),lod).rgb,textureLod(downTo,clamp(d,.001,.999),lod).rgb,swap);
-  b*=smoothstep(0.,.03,d.x)*smoothstep(0.,.03,1.-d.x)*smoothstep(0.,.03,1.-d.y);
-  return mix(b,a,max(smoothstep(-.1,-.03,p.y),gaze*smoothstep(-.29,-.23,p.y)));
+vec2 screen(vec2 p){ return (p-view.xy)/(view.z*vec2(view.w,1.))+.5; }
+// Each layer reads about 1 deep inside a drink.
+vec4 S(vec2 p){ return textureLod(sharp,screen(p),0.)/4.2; }
+vec4 B(vec2 p){ return textureLod(soft,screen(p),0.)/21.; }
+vec4 W(vec2 p){ return textureLod(wide,screen(p),0.)/128.; }
+
+float hash(float n){ return fract(sin(n*91.7)*4375.5); }
+float wave(float x){ float i=floor(x),f=fract(x); return mix(hash(i),hash(i+1.),f*f*(3.-2.*f)); }
+float bell(float x){ return exp(-x*x); }
+
+// What is behind everything: cold light through smoke.
+vec3 backdrop(vec2 p){
+  vec2 g=(p-vec2(-.07,.20))*vec2(2.9,4.1);
+  float shaft=bell((p.x+.13-(p.y-.2)*.42)*6.5)*smoothstep(-.06,.34,p.y);
+  return vec3(.0010,.0018,.0021)+vec3(.0050,.0142,.0152)*exp(-dot(g,g))+vec3(.0052,.0126,.0138)*shaft;
 }
 
-float radius(float s){ float q=1.-clamp(s/.35,0.,1.), k=clamp((s-.35)/.65,0.,1.); return WIDE*sqrt(max(1.-q*q,0.))*(1.-.1*pow(k,1.5)); }
-float yOf(float s){ return (FLOOR+s*DEPTH-EYE)/FAR; }
-float sOf(float y){ return (y*FAR+EYE-FLOOR)/DEPTH; }
+// And in front, where only reflections see it: a tall window to the left, a thin strip to the
+// right, a warm lamp low down.
+vec3 room(vec3 d){
+  float y=d.y+.18*d.x;
+  float tall=smoothstep(.40,.47,-d.x)*smoothstep(.83,.74,-d.x)*smoothstep(-.55,.1,y)*smoothstep(.97,.80,y);
+  tall*=1.-.85*smoothstep(.022,.010,abs(d.x+.60));
+  float strip=smoothstep(.84,.87,d.x)*smoothstep(.96,.93,d.x)*smoothstep(-.8,-.2,y);
+  float low=smoothstep(-.25,-.95,d.y);
+  return vec3(.92,1.,.98)*tall*1.5+vec3(1.,.62,.36)*strip*.75+vec3(.30,.10,.05)*low*.4;
+}
+float fresnel(float c){ return .035+.965*pow(1.-clamp(c,0.,1.),5.); }
 
-/** Plate i of a strip, bent so that its surface stands at s instead of where it was rendered. */
-vec3 strip(sampler2D t, float i, vec2 p, float s){
-  float from=i/12.*.98, ys=yOf(s), dy=ys-yOf(from);
-  float b=p.y<ys ? smoothstep(yOf(0.)-.012,ys-.016,p.y) : 1.-smoothstep(ys+.018,yOf(1.)+.022,p.y);
-  vec2 q=vec2(p.x,p.y-dy*b);
-  float r0=radius(clamp(sOf(p.y),.02,1.)), r1=radius(clamp(sOf(q.y),.02,1.));
-  q.x*=mix(1.,r1/r0,step(sOf(p.y),.4));
-  vec2 u=clamp(into(BOWL,q),.004,.996);
-  return texture(t,vec2((u.x+i)/13.,u.y)).rgb;
+float skin(float s, float b){ return (s*.35+b*.65)/.45; }
+float thread(float s, float b){ return s/.13*(1.-smoothstep(.10,.30,b)); }
+float standing(vec2 p){ return skin(S(p).y,B(p).y); }
+
+// What is spilt lies in a thin sheet: x is how far inside the sheet this point is, y how red.
+vec2 pool(vec2 p){
+  vec4 w=W(vec2(p.x,.002));
+  float deep=.021*smoothstep(.004,.15,w.y)*(.72+.5*wave(p.x*17.+3.));
+  return vec2(deep*(p.y>0.?.62:1.)-abs(p.y),clamp(w.w/max(w.y,.0001),0.,1.));
 }
-vec3 filled(sampler2D t, vec2 p, float s, vec3 under){
-  float l=clamp(s/.98*12.,0.,12.), i=min(floor(l),11.), f=l-i;
-  if(i<.5) return mix(under,strip(t,1.,p,s),smoothstep(0.,.5,f));
-  return mix(strip(t,i,p,s),strip(t,i+1.,p,s),f);
-}
-vec3 drink(vec2 p, vec3 under){
-  if(level<=.001 && head<=.001) return under;
-  vec2 u=into(BOWL,p); float m=inside(u,.05); if(m<=0.) return under;
-  float s=sOf(p.y), X=p.x*FAR/DEPTH;
-  float wall=radius(clamp(s,.03,1.))/DEPTH-.014; X=clamp(X,-wall,wall);
-  vec2 q=vec2(.5+X*220./96.,clamp(s,.03,max(level-.012,.03)));
-  // Fine wisps the grid is too coarse to carry.
-  vec2 w=vec2(fbm(p*90.+vec2(0,-time*.12)),fbm(p*90.+31.+vec2(0,time*.09)))-.47;
-  vec2 d=texture(dye,q+w*vec2(.05,.022)).rg;
-  vec3 c=filled(champagne,p,level,under);
-  if(d.r>.004) c=mix(c,filled(absinthe,p,level,under),smoothstep(0.,1.,d.r));
-  float cloud=clamp(d.g*(.86+.5*fbm(p*70.+w*2.)),0.,1.);
-  // Thin cloud is blue-grey and lets the glass through; thick cloud is milk, greener where the absinthe is.
-  if(cloud>.004){ vec3 o=filled(opal,p,level,under)*(1.12-.62*d.r)*(.86+.26*fbm(p*46.+w*3.+vec2(0,-time*.05)))*mix(vec3(.86,.98,1.08),vec3(1),cloud);
-    c=mix(c,o,cloud*(.55+.45*cloud)); }
-  float stand=head-level;
-  if(stand>.002){
-    float r=radius(clamp(level,.05,1.))/FAR, e=clamp(p.x/r,-1.,1.);
-    float edge=yOf(level)-.0175*sqrt(1.-e*e)*min(r*21.,1.)+(noise(p*420.)-.5)*.004+(noise(p*130.+time*.3)-.5)*.004;
-    vec3 f=filled(foam,p,head,under);
-    f*=.93+.14*noise(p*900.)*(1.-smoothstep(0.,.3,stand));
-    c=mix(c,f,smoothstep(edge-.0016,edge+.0016,p.y)*smoothstep(0.,.02,stand));
+
+vec3 scene(vec2 p, float px){
+  vec3 c=backdrop(p);
+  if(p.y<BACK){
+    float h=clamp(p.y/BACK,0.,1.);
+    c=backdrop(vec2(p.x,BACK*2.-p.y))*(.30+.35*h)+vec3(.0012,.0018,.0020);
+    c+=vec3(.30,.50,.52)*smoothstep(px*1.6,0.,abs(p.y-BACK))*.10*bell(p.x*2.6+.2);
+    vec2 l=pool(p); float a=smoothstep(-px,px,l.x);
+    c=mix(c,mix(c*.8,vec3(.040,.0007,.0011),1.-exp(-l.y*6.)),a);
+    c+=mix(vec3(.10,.17,.18),vec3(.34,.018,.02),l.y)*a*smoothstep(.0022,0.,l.x)*.35;
   }
-  return mix(under,c,m);
-}
-vec3 etched(vec2 p, vec3 c){
-  if(abs(p.x)>.06||p.y<-.56||p.y>-.28) return c;
-  for(float m=1.;m<6.5;m++){
-    float r=radius(m*.15)*1.+.0014, k=p.x*.595/r; if(k<.1||k>.93) continue;
-    float y=(FLOOR+m*.15*DEPTH-EYE)/(FAR-r*sqrt(1.-k*k));
-    float line=smoothstep(.0011,.0004,abs(p.y-y))*smoothstep(.2,.24,k)*smoothstep(.56,.52,k);
-    vec2 n=vec2((asin(k)-.66)/.42,(p.y-y)/.013+.5);
-    float glyph=n.x>0.&&n.x<1.&&n.y>0.&&n.y<1. ? texture(marks,vec2((n.x+m-1.)/6.,1.-n.y)).r : 0.;
-    c+=vec3(1.,.88,.7)*max(line,glyph)*.3;
+  float held=0.;
+  for(int k=0;k<3;k++){
+    vec2 d=p-pose[k].xy; float s=pose[k].z, co=pose[k].w;
+    vec2 l=vec2(d.x*co-d.y*s,d.x*s+d.y*co);
+    if(abs(l.x)>R||l.y<BASE||l.y>BASE+span[k].x) continue;
+    vec2 uv=vec2(abs(l.x)/R,(l.y-BASE)/span[k].x), e=vec2(1./160.,1./480.);
+    vec4 f=textureLod(shape,vec3(uv,k),0.);
+    vec4 turn=textureLod(turned,vec2(uv.y,(float(k)+.5)/3.),0.);
+    float side=l.x<0.?-1.:1.;
+    float lip=span[k].y, aa=px*.75;
+    float body=smoothstep(aa,-aa,f.z), inner=smoothstep(aa,-aa,f.y)*smoothstep(lip+aa,lip-aa,l.y);
+    float rin=max(turn.x,.001), rout=max(turn.y,.001);
+    float u=clamp(l.x/rin,-1.,1.), uo=clamp(l.x/rout,-1.,1.);
+    vec2 across=vec2(co,-s), up=vec2(s,co);
+
+    // Empty glass bends what is behind it only at its edges.
+    if(body>0.&&p.y>=0.){ vec2 q=p-across*uo*uo*uo*.10; q.y=max(q.y,BACK); c=mix(c,backdrop(q)*(p.y<BACK?.7:1.),body*.8*smoothstep(.3,.9,abs(uo))); }
+
+    if(inner>0.){
+      // Near the wall, read the field a little further in: the drops stop short of the glass.
+      vec2 g=vec2(textureLod(shape,vec3(uv+vec2(e.x,0),k),0.).y-textureLod(shape,vec3(uv-vec2(e.x,0),k),0.).y,(textureLod(shape,vec3(uv+vec2(0,e.y),k),0.).y-textureLod(shape,vec3(uv-vec2(0,e.y),k),0.).y)*(R/160.)/(span[k].x/480.));
+      g/=max(length(g),1e-4); g.x*=side;
+      vec2 at=l-g*max(f.y+min(.0085,rin*.7),0.);
+      vec2 q=pose[k].xy+across*at.x+up*at.y;
+      float bend=sqrt(max(1.-u*u,0.));
+      // You look down on it slightly: the near edge of the surface sits lower than the far one.
+      float dip=min(rin,.04)*.10*bend*abs(co);
+      float near=standing(q+vec2(0,dip)), far=standing(q-vec2(0,dip));
+      float w=max(fwidth(near),.02);
+      float front=smoothstep(1.-w,1.+w,near), top=smoothstep(1.-w,1.+w,far)*(1.-front);
+      if(front+top>0.){
+        vec4 a0=S(q), b0=B(q);
+        float red=clamp((a0.w*.6+b0.w*.4)/max(a0.y*.6+b0.y*.4,.001),0.,1.);
+        // Streaks have relief: light rakes across the changes in colour.
+        vec2 o=vec2(.0016,0); vec4 a=S(q+o.xy),b=S(q-o.xy),t=S(q+o.yx),m=S(q-o.yx);
+        vec2 relief=vec2(a.w/max(a.y,.01)-b.w/max(b.y,.01),t.w/max(t.y,.01)-m.w/max(m.y,.01));
+        vec3 n=normalize(vec3(across*u*.97+up*turn.z*.6-relief*1.2,bend+.08));
+        float key=max(dot(n,normalize(vec3(-.70,.34,.55))),0.);
+        float thick=red*(.35+bend*1.3);
+        // Light comes in from the left and dies on the way across.
+        float reach=exp(-(u+1.)*(1.1+1.5*red))*1.15+.10;
+        vec3 tomato=vec3(.185,.0030,.0042)*(.03+pow(key,1.9)*1.25)+vec3(.60,.050,.018)*pow(max(u,0.),8.)*.22;
+        vec3 thin=vec3(.75,.05,.030)*exp(-vec3(.5,5.,6.)*thick)*(reach*.75+.05)*min(red*6.,1.);
+        // Spirit is a lens: what is behind it is upside down and squeezed towards the edges.
+        vec2 inv=pose[k].xy+across*(-l.x*2.1-sign(u)*pow(abs(u),6.)*.12)+up*l.y; inv.y=max(inv.y,BACK*.5);
+        vec3 spirit=backdrop(inv)*1.7+vec3(.45,.62,.63)*bell((abs(u)-.93)/.030)*(u<0.?.20:.10)*(.5+.5*wave(l.y*34.))
+          -backdrop(p)*.5*bell((abs(u)-.80)/.10);
+        spirit=max(spirit,0.);
+        vec3 drink=mix(spirit,mix(thin+spirit*.6,tomato,smoothstep(.12,.75,red)),smoothstep(0.,.10,red));
+        vec3 lid=mix(backdrop(p)*1.3+vec3(.010,.016,.017),vec3(.15,.0030,.0042),smoothstep(.0,.4,red))*(1.1-.5*u)+room(normalize(vec3(-.52+.55*u,.6,.5)))*.10;
+        // Where the drink climbs the glass it catches one hard line of light.
+        float line=smoothstep(w*2.2,0.,abs(near-1.-w))*(.25+.75*smoothstep(.9,-.9,u));
+        c=mix(c,drink,front*inner); c=mix(c,lid,top*inner);
+        c+=mix(vec3(.50,.66,.66),vec3(.85,.14,.10),red)*line*inner*.6;
+      }
+    }
+
+    held=max(held,body*smoothstep(lip+aa,lip-aa,l.y));
+    if(body>0.){
+      float bo=sqrt(max(1.-uo*uo,0.));
+      vec3 n=normalize(vec3(across*uo*.985+up*turn.w*.8,bo+.01));
+      float solid=smoothstep(aa,-aa,f.x);
+      vec3 mirror=room(reflect(vec3(0,0,-1),n));
+      c=c*(1.-solid*.35)+mirror*(fresnel(n.z)*.9+.045)*body;
+      // Light trapped in the thickness of the wall: a white thread and an orange one, never quite
+      // straight, brighter where the glass turns.
+      float in_=clamp(-f.z/.0032,0.,1.), sway=wave(l.y*31.+float(k)*7.)-.5, lit=l.x<0.?1.:.45;
+      float bright=(.30+.95*pow(wave(l.y*23.+float(k)*5.+(l.x<0.?0.:9.)),2.)+2.2*abs(turn.w)*bo)*smoothstep(lip+.002,lip-.004,l.y);
+      float wall=solid*smoothstep(.0,.0006,-f.z)*smoothstep(.014,.020,l.y);
+      c+=vec3(.86,1.,.97)*bell((in_-.30-.22*sway)/.11)*wall*bright*lit*.62;
+      c+=vec3(1.,.38,.12)*bell((in_-.72+.20*sway)/.09)*wall*bright*(1.45-lit)*.26;
+      // The floor of it is thick, and holds the drink's colour.
+      float foot=body*smoothstep(.0150,.0125,l.y);
+      vec3 stain=mix(vec3(.010,.026,.027),vec3(.13,.004,.004),fill[k].y)*min(fill[k].x*4.,1.);
+      c+=foot*bo*stain*(.4+.8*smoothstep(-1.,.6,uo));
+      c+=foot*(vec3(.80,.98,.95)*bell((l.y-.0045-.0030*bo)/.00055)*.30*smoothstep(.95,-.5,uo)+vec3(1.,.42,.16)*bell((l.y-.0100-.0016*bo)/.0005)*.16*smoothstep(-.6,.9,uo)+vec3(.5,.6,.6)*bell((l.y-.0022)/.0007)*.10);
+      if(span[k].w>=0.){
+        // Printed on the bottle, so it turns and foreshortens with it.
+        float w=asin(clamp(uo,-1.,1.))*rout;
+        vec2 t=vec2(w/.064+.5,(l.y-.045)/.064);
+        if(t.x>.01&&t.x<.99&&t.y>.01&&t.y<.99){
+          float ink=texture(print,vec2((t.x+span[k].w)*.5,1.-t.y)).r;
+          c=mix(c,vec3(.74,.73,.68)*(.12+.88*smoothstep(.95,-.6,uo)),ink*.95);
+        }
+      }
+    }
+    // The rim is a ring.
+    float flat_=max(span[k].z*.105*max(co,0.),.0003), rr=span[k].z+.0011;
+    vec2 ring=vec2(l.x,l.y-lip+.0008);
+    float el=abs(length(ring/vec2(rr,flat_))-1.)/max(length(ring/vec2(rr*rr,flat_*flat_)),1e-3)*length(ring/vec2(rr,flat_));
+    c+=vec3(.90,1.,.98)*smoothstep(.0008+px,.0001,el)*(.12+.95*pow(smoothstep(.6,-1.,ring.x/rr),2.)+.35*smoothstep(.7,1.,ring.x/rr))*smoothstep(.1,.5,co);
+  }
+
+  // Loose drink: in the air, on the rim, and drops of it inside a glass. What is just leaving a
+  // vessel still counts as in it, so it is drawn wherever there is no glass.
+  vec4 f=S(p), fb=B(p); float out_=1.-held;
+  float body=max(max(skin(f.x+f.y*out_,fb.x+fb.y*out_),thread(f.x+f.y*out_,fb.x+fb.y*out_)),thread(f.y,fb.y)*.8*held);
+  float w=max(fwidth(body),.03), a=smoothstep(1.-w,1.+w,body);
+  if(a>0.){
+    // Three scales of roundness, so a drop, a thread and a great swinging mass all look full.
+    vec2 o=vec2(.0012,0), oo=vec2(.003,0), ooo=vec2(.007,0);
+    #define SOFT(t,q) (1.-exp(-(t(q).x+t(q).y)*2.2))
+    #define FAR(q) (1.-exp(-W(q).x*2.2))
+    vec2 g=vec2(SOFT(S,p+o.xy)-SOFT(S,p-o.xy),SOFT(S,p+o.yx)-SOFT(S,p-o.yx))/.0024*.0016
+          +vec2(SOFT(B,p+oo.xy)-SOFT(B,p-oo.xy),SOFT(B,p+oo.yx)-SOFT(B,p-oo.yx))/.006*.0065
+          +vec2(FAR(p+ooo.xy)-FAR(p-ooo.xy),FAR(p+ooo.yx)-FAR(p-ooo.yx))/.014*.034;
+    vec3 n=normalize(vec3(-g,.62));
+    float red=clamp((f.z+f.w)/max(f.x+f.y,.001),0.,1.);
+    float key=max(dot(n,normalize(vec3(-.50,.62,.60))),0.), rim=pow(1.-n.z,2.);
+    vec3 r=reflect(vec3(0,0,-1),n);
+    vec3 blood=vec3(.235,.0034,.0055)*(.02+pow(key,1.9)*1.15)+vec3(.95,.055,.030)*rim*(.08+.5*smoothstep(.2,-1.,n.y));
+    vec3 clear=backdrop(p-n.xy*.16)*1.25+vec3(.10,.15,.155)*rim*rim;
+    vec3 wet=mix(clear,blood,1.-exp(-red*7.))+room(r)*(.12+fresnel(n.z)*.8)+vec3(.95,1.,.98)*pow(key,120.)*2.6;
+    c=mix(c,wet,a);
   }
   return c;
 }
 
-vec4 sprite(sampler2D t, vec4 w, vec2 p, float blur){
-  if(blur<.0004){ vec2 u=into(w,p); return any(lessThan(u,vec2(0)))||any(greaterThan(u,vec2(1)))?vec4(0):texture(t,u); }
-  vec4 s=vec4(0); float lod=log2(max(blur*1600.*.35,1.));
-  for(int i=0;i<16;i++){ float a=float(i)*2.4; vec2 u=into(w,p+blur*sqrt((float(i)+.5)/16.)*vec2(cos(a),sin(a)));
-    if(all(greaterThan(u,vec2(0)))&&all(lessThan(u,vec2(1)))) s+=textureLod(t,u,lod); }
-  return s/16.;
-}
-vec2 turned(vec4 pose, vec2 p){ vec2 v=p-mouth; return pose.xy+vec2(v.x*pose.z-v.y*pose.w,v.x*pose.w+v.y*pose.z); }
-
-vec3 poured(vec2 p, vec3 c){
-  if(stream.z<=0.) return c;
-  float y0=yOf(stream.x), y1=yOf(stream.y); if(p.y>y0||p.y<y1-.002) return c;
-  float fall=clamp((yOf(1.42)-p.y)/.24,0.,1.);
-  float x=stream.w*mix(.0125,.0042,sqrt(fall))/FAR+.0007*sin(p.y*140.+time*21.)*fall;
-  float w=(.0036*sqrt(stream.z)+.0007)*mix(1.,.62,sqrt(fall))*(1.+.16*sin(p.y*260.+time*46.)*fall);
-  float u=(p.x-x)/w; if(abs(u)>1.) return c;
-  // A rope of liquid is a lens: it shows the room behind it upside down and squeezed.
-  vec3 through=room(vec2(p.x-u*.05,p.y+.02*u*u));
-  vec3 tint=stream.w<0.?vec3(.78,1.,.5):vec3(1.,.9,.62);
-  vec3 s=through*tint*1.25+tint*vec3(.13,.12,.09);
-  s+=tint*(smoothstep(.22,0.,abs(u+.52))*.55+smoothstep(.12,0.,abs(u-.6))*.3)*(.7+.3*sin(p.y*190.+time*60.));
-  s*=1.-.45*smoothstep(.7,1.,abs(u));
-  return mix(c,s,smoothstep(1.,.82,abs(u)));
-}
-
-vec3 written(vec2 p, vec3 c){
-  vec2 u=into(board,p); vec2 e=(u-.5)*2.;
-  float n=fbm(p*26.+3.), patchy=smoothstep(1.35,.6,length(e*vec2(.8,.62))+(n-.5)*.9);
-  if(patchy<=0.) return c;
-  vec2 t=any(lessThan(u,vec2(0)))||any(greaterThan(u,vec2(1)))?vec2(0):texture(writing,u).rg;
-  float row=floor(u.y*rows), when=(row+u.x)/rows, shown=smoothstep(when-.04,when+.02,ink*1.08);
-  // Each stroke lets go of a little water.
-  float drip=0.; for(float k=1.;k<4.;k++){ vec2 q=u-vec2(0.,k*.045); drip+=texture(writing,q).r*step(.93,noise(vec2(u.x*170.,k*.1)))*(1.-k*.25); }
-  float stroke=clamp(t.r+drip*.6,0.,1.)*shown, rim=clamp(t.g*1.8-t.r*1.6,0.,1.)*shown;
-  float breath=patchy*(.5+.5*n)*(.82+.18*sin(time*.9));
-  vec3 fog=mix(vec3(.46,.58,.55),vec3(.72,.58,.42),dawn)*(.8+.35*fbm(p*140.));
-  c=mix(c,fog,breath*.74*(1.-stroke*.97));
-  return c+vec3(.5,.6,.56)*rim*breath*.3;
-}
-
 void main(){
-  vec2 p=view.xy+(uv-.5)*view.z*vec2(view.w,1.);
-  if(fear>0.){ p=(p-vec2(-.03,.0))*(1.-.22*fear)+vec2(-.03,.0); if(still<.5) p+=vec2(noise(vec2(time*38.,1.))-.5,noise(vec2(3.,time*41.))-.5)*.035; }
-  vec3 c=room(p);
-  if(fear<=0.){
-    if(gaze<.98) c=etched(p,drink(p,c));
-    if(gaze>.02 && ink>0.) c=mix(c,written(p,c),smoothstep(.1,.7,gaze));
-    float soft=gaze*.012, seen=smoothstep(.05,.5,gaze);
-    if(seen>0. && dawn<.5){
-      vec4 a=sprite(rest0,box0,p,soft)*restA*seen, b=sprite(rest1,box1,p,soft)*restC*seen;
-      c=c*(1.-a.a)+a.rgb; c=c*(1.-b.a)+b.rgb;
+  vec2 p=view.xy+(gl_FragCoord.xy/res-.5)*view.z*vec2(view.w,1.);
+  float px=view.z/res.y;
+  vec3 c;
+  if(p.y>=0.) c=scene(p,px);
+  else {
+    // The bar is black and polished.
+    float d=-p.y; vec2 l=pool(p); float a=smoothstep(-px,px,l.x);
+    c=scene(vec2(p.x,d*1.02),px*(1.+min(d*30.*(1.-.8*a),2.)))*(.20+.16*a)*exp(-d*(22.-10.*a))+backdrop(vec2(p.x,.12+d))*.16*exp(-d*9.)+vec3(.0010,.0016,.0018);
+    // Light that has been through a drink lands on the bar in its colour.
+    for(int k=0;k<3;k++) if(fill[k].x>.02){
+      float x=(p.x-pose[k].x-.010-d*.42)/(.024+d*.12), dark=max(1.-pose[k].y*14.,0.);
+      c+=mix(vec3(.020,.046,.047),vec3(.170,.0045,.0035),smoothstep(0.,.5,fill[k].y))*bell(x)*(.55+.9*bell((x-.25)*3.5))*exp(-d*26.)*min(fill[k].x*2.5,1.)*dark*(1.-a*.7);
     }
-    c=poured(p,c);
-    if(lifted>.0){
-      vec4 s=mix(sprite(liftA,boxA,turned(poseA,p),soft),sprite(liftB,boxB,turned(poseB,p),soft),between)*lifted;
-      c=c*(1.-s.a)+s.rgb;
-    }
+    c=mix(c,c*.75+mix(vec3(0),vec3(.036,.0006,.0010),1.-exp(-l.y*6.)),a);
+    c+=mix(vec3(.16,.24,.25),vec3(.42,.022,.024),l.y)*a*smoothstep(.0026,0.,l.x)*(.12+.5*wave(p.x*23.));
   }
-  c*=1.+fear*.9;
-  // Without the lamp there is only what comes through the door.
-  float street=smoothstep(.02,.16,c.b-c.r)*.75;
-  c*=mix(vec3(.012,.02,.021)+street,vec3(1),lamp);
-  c*=1.-gone;
-  vec2 v=uv-.5; c*=1.-dot(v,v)*.85;
-  c+=(hash(uv*vec2(913.,517.)+fract(time*7.31))-.5)*.034*(1.-.4*c.g);
+  // Your hand, when it is in the drink.
+  c+=vec3(.8,.9,.88)*hold*smoothstep(px*1.6,0.,abs(length(p-hand)-.009))*.3;
+  color=vec4(max(c,0.),1);
+}`
+
+// Highlights spill a little into what is around them, redder the further they get, as on film.
+const FILM = `#version 300 es
+precision highp float; out vec4 color; uniform sampler2D light; uniform vec2 res;
+vec3 blur(vec2 uv, float lod){
+  vec2 o=exp2(lod)/res*.75;
+  return .25*(textureLod(light,uv+o*vec2(1,.4),lod)+textureLod(light,uv+o*vec2(-.4,1),lod)+textureLod(light,uv+o*vec2(-1,-.4),lod)+textureLod(light,uv+o*vec2(.4,-1),lod)).rgb;
+}
+void main(){
+  vec2 uv=gl_FragCoord.xy/res; float s=log2(res.y/2160.);
+  vec3 c=texelFetch(light,ivec2(gl_FragCoord.xy),0).rgb;
+  c+=blur(uv,3.+s)*.050+blur(uv,4.5+s)*vec3(.050,.040,.036)+blur(uv,6.+s)*vec3(.060,.034,.028)+blur(uv,7.3+s)*vec3(.050,.026,.022);
+  c*=1.45; c=(c*(2.51*c+.03))/(c*(2.43*c+.59)+.14);
+  c=pow(clamp(c,0.,1.),vec3(1./2.2));
+  c+=(fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233)))*43758.5453)-.5)/255.;
   color=vec4(c,1);
 }`
 
-const BEADS_VERT = `#version 300 es
-in vec3 bead; in float show; uniform vec4 view; uniform float px; out float a;
-void main(){ vec2 p=vec2(bead.x*.134/.62,(.036+bead.y*.134-.36)/.62);
-  gl_Position=vec4((p-view.xy)/(view.z*vec2(view.w,1.))*2.,0,1); a=show;
-  gl_PointSize=max(bead.z*.134/.62/view.z*px*2.,1.6); }`
-const BEADS_FRAG = `#version 300 es
-precision mediump float; in float a; out vec4 color; uniform float lamp;
-void main(){ vec2 q=gl_PointCoord*2.-1.; float r=length(q); if(r>1.||a<=0.) discard;
-  float ring=smoothstep(.45,.9,r)*smoothstep(1.,.92,r), spark=smoothstep(.5,0.,length(q-vec2(-.35,-.4)));
-  color=vec4(vec3(1.,.9,.68)*(ring*.42+spark*.9)*a*lamp,0.); }`
-
-export function stage(canvas, art) {
-  const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, powerPreference: 'high-performance' })
-  if (!gl) throw new Error('This needs WebGL 2.')
+export function stage(canvas, { field, sr, sz, spans, label }) {
+  const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false, powerPreference: 'high-performance' })
+  if (!gl || !gl.getExtension('EXT_color_buffer_float')) throw new Error('This needs a browser with WebGL2.')
   const program = (v, f) => {
     const p = gl.createProgram()
-    for (const [t, s] of [[gl.VERTEX_SHADER, v], [gl.FRAGMENT_SHADER, f]]) {
-      const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o)
-      if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(o))
-      gl.attachShader(p, o)
+    for (const [type, text] of [[gl.VERTEX_SHADER, v], [gl.FRAGMENT_SHADER, f]]) {
+      const s = gl.createShader(type); gl.shaderSource(s, text); gl.compileShader(s)
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s))
+      gl.attachShader(p, s)
     }
-    gl.linkProgram(p)
-    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p))
-    const at = {}
-    return Object.assign(p, { u: n => at[n] ??= gl.getUniformLocation(p, n) })
+    gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p))
+    const at = {}; return { use: () => gl.useProgram(p), at: n => at[n] ??= gl.getUniformLocation(p, n) }
   }
-  const main = program(VERT, FRAG), dots = program(BEADS_VERT, BEADS_FRAG)
-  const quad = gl.createVertexArray(); gl.bindVertexArray(quad)
-  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer())
-  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW)
-  gl.enableVertexAttribArray(gl.getAttribLocation(main, 'at')); gl.vertexAttribPointer(gl.getAttribLocation(main, 'at'), 2, gl.FLOAT, false, 0, 0)
-  const beads = gl.createVertexArray(), beadBuffer = gl.createBuffer(); gl.bindVertexArray(beads)
-  gl.bindBuffer(gl.ARRAY_BUFFER, beadBuffer)
-  gl.enableVertexAttribArray(gl.getAttribLocation(dots, 'bead')); gl.vertexAttribPointer(gl.getAttribLocation(dots, 'bead'), 3, gl.FLOAT, false, 16, 0)
-  gl.enableVertexAttribArray(gl.getAttribLocation(dots, 'show')); gl.vertexAttribPointer(gl.getAttribLocation(dots, 'show'), 1, gl.FLOAT, false, 16, 12)
-
-  const texture = (source, mips) => {
-    const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t)
-    if (source) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source)
-    if (source && mips) gl.generateMipmap(gl.TEXTURE_2D)
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, mips ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR)
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+  const splat = program(DROP, SPLAT), scene = program(FULL, SCENE), film = program(FULL, FILM)
+  const texture = (unit, kind = gl.TEXTURE_2D, min = gl.LINEAR) => {
+    const t = gl.createTexture(); gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(kind, t)
+    for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, min], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(kind, k, v)
     return t
   }
-  const tex = {}
-  for (const [name, image] of Object.entries(art)) { tex[name] = texture(image, !name.startsWith('bowl')); image.close?.() }
-  tex.dye = texture(); tex.writing = texture(); tex.marks = texture()
-  const units = ['up', 'down', 'downTo', 'absinthe', 'champagne', 'opal', 'foam', 'dye', 'rest0', 'rest1', 'liftA', 'liftB', 'writing', 'marks']
-  gl.useProgram(main); units.forEach((n, i) => gl.uniform1i(main.u(n), i))
+  const layer = unit => { const t = texture(unit), f = gl.createFramebuffer(); return { unit, t, f, w: 0, h: 0 } }
+  const sharp = layer(0), soft = layer(1), wide = layer(4), light = layer(6)
+  gl.bindTexture(gl.TEXTURE_2D, light.t); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
+  texture(2, gl.TEXTURE_2D_ARRAY)
+  gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.RGBA16F, sr, sz, spans.length, 0, gl.RGBA, gl.FLOAT, field)
+  texture(3, gl.TEXTURE_2D, gl.LINEAR_MIPMAP_LINEAR)
+  const aniso = gl.getExtension('EXT_texture_filter_anisotropic')
+  if (aniso) gl.texParameteri(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, 8)
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, gl.RED, gl.UNSIGNED_BYTE, label); gl.generateMipmap(gl.TEXTURE_2D)
 
-  return {
-    gl,
-    paint(name, source) { gl.bindTexture(gl.TEXTURE_2D, tex[name]); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source) },
-    dye(bytes, w, h) {
-      gl.bindTexture(gl.TEXTURE_2D, tex.dye); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1)
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG8, w, h, 0, gl.RG, gl.UNSIGNED_BYTE, bytes)
-    },
-    draw(f, bubbles) {
-      gl.viewport(0, 0, canvas.width, canvas.height); gl.disable(gl.BLEND)
-      gl.useProgram(main); gl.bindVertexArray(quad)
-      const pick = { up: f.up, down: f.down, downTo: f.downTo, absinthe: 'bowl-absinthe', champagne: 'bowl-champagne', opal: 'bowl-opal', foam: 'bowl-foam', dye: 'dye', rest0: 'lift-absinthe-0', rest1: 'lift-champagne-0', liftA: f.liftA, liftB: f.liftB, writing: 'writing', marks: 'marks' }
-      units.forEach((n, i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, tex[pick[n]]) })
-      for (const [k, v] of Object.entries(f.set)) { const at = main.u(k); if (typeof v === 'number') gl.uniform1f(at, v); else if (v.length === 2) gl.uniform2fv(at, v); else gl.uniform4fv(at, v) }
-      gl.drawArrays(gl.TRIANGLES, 0, 3)
-      if (bubbles.length) {
-        gl.useProgram(dots); gl.bindVertexArray(beads); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE)
-        gl.uniform4fv(dots.u('view'), f.set.view); gl.uniform1f(dots.u('px'), canvas.height); gl.uniform1f(dots.u('lamp'), f.set.lamp)
-        gl.bindBuffer(gl.ARRAY_BUFFER, beadBuffer); gl.bufferData(gl.ARRAY_BUFFER, bubbles, gl.DYNAMIC_DRAW)
-        gl.drawArrays(gl.POINTS, 0, bubbles.length / 4)
+  { // Inside and outside radius at each height, and how steeply each is changing.
+    const rows = new Float32Array(spans.length * sz * 4)
+    spans.forEach(([tall], k) => {
+      const at = (j, c) => { let r = 0; for (let i = 1; i < sr; i++) { const a = field[((k * sz + j) * sr + i - 1) * 4 + c], b = field[((k * sz + j) * sr + i) * 4 + c]; if (a < 0 && b >= 0) r = (i - .5 + a / (a - b)) / sr * .056 } return r }
+      for (let j = 0; j < sz; j++) { rows[(k * sz + j) * 4] = at(j, 1); rows[(k * sz + j) * 4 + 1] = at(j, 2) }
+      for (const c of [0, 1]) for (let j = 4; j < sz - 4; j++) {
+        const a = rows[(k * sz + j - 4) * 4 + c], b = rows[(k * sz + j + 4) * 4 + c]
+        rows[(k * sz + j) * 4 + 2 + c] = a && b ? Math.max(-1, Math.min(1, (a - b) / (8 * tall / sz))) : 0
       }
-      gl.activeTexture(gl.TEXTURE0)
-    },
+    })
+    texture(5); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, sz, spans.length, 0, gl.RGBA, gl.FLOAT, rows)
+  }
+
+  const empty = gl.createVertexArray(), drops = gl.createVertexArray(), buffer = gl.createBuffer()
+  gl.bindVertexArray(drops); gl.bindBuffer(gl.ARRAY_BUFFER, buffer)
+  for (const i of [0, 1, 2]) { gl.enableVertexAttribArray(i); gl.vertexAttribDivisor(i, 1) }
+  gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 48, 0); gl.vertexAttribPointer(1, 1, gl.FLOAT, false, 48, 16); gl.vertexAttribIPointer(2, 1, gl.UNSIGNED_INT, 48, 20)
+
+  const fit = (l, w, h) => {
+    if (l.w === w && l.h === h) return
+    l.w = w; l.h = h; gl.activeTexture(gl.TEXTURE0 + l.unit)
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, l.f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, l.t, 0)
+  }
+  return (data, count, s) => {
+    const { width: w, height: h } = canvas
+    fit(sharp, w >> 1, h >> 1); fit(soft, w >> 2, h >> 2); fit(wide, w >> 3, h >> 3); fit(light, w, h)
+    gl.bindVertexArray(drops); gl.bindBuffer(gl.ARRAY_BUFFER, buffer); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STREAM_DRAW)
+    splat.use(); gl.uniform4fv(splat.at('view'), s.view)
+    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE)
+    for (const [l, size] of [[sharp, .0056], [soft, .0125], [wide, .031]]) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, l.f); gl.viewport(0, 0, l.w, l.h); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT)
+      gl.uniform1f(splat.at('size'), size); gl.uniform1f(splat.at('lying'), l === wide ? 1 : 0); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, count)
+    }
+    gl.disable(gl.BLEND); gl.bindFramebuffer(gl.FRAMEBUFFER, light.f); gl.viewport(0, 0, w, h)
+    gl.bindVertexArray(empty); scene.use()
+    gl.uniform1i(scene.at('sharp'), 0); gl.uniform1i(scene.at('soft'), 1); gl.uniform1i(scene.at('shape'), 2); gl.uniform1i(scene.at('print'), 3); gl.uniform1i(scene.at('wide'), 4); gl.uniform1i(scene.at('turned'), 5)
+    gl.uniform4fv(scene.at('view'), s.view); gl.uniform2f(scene.at('res'), w, h)
+    gl.uniform4fv(scene.at('pose'), s.pose); gl.uniform4fv(scene.at('span'), spans.flat())
+    gl.uniform2fv(scene.at('fill'), s.fill); gl.uniform2fv(scene.at('hand'), s.hand); gl.uniform1f(scene.at('hold'), s.hold)
+    gl.drawArrays(gl.TRIANGLES, 0, 3)
+    gl.activeTexture(gl.TEXTURE6); gl.generateMipmap(gl.TEXTURE_2D)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null); film.use(); gl.uniform1i(film.at('light'), 6); gl.uniform2f(film.at('res'), w, h)
+    gl.drawArrays(gl.TRIANGLES, 0, 3)
   }
 }

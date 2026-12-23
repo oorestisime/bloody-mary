@@ -1,0 +1,110 @@
+namespace mary
+
+pub struct Kit { pub b: Bar, pub v: Vec<Vessel>, pub drops: Vec<Drop>, pub spare: Vec<Drop>, pub starts: Vec<u32>, pub pairs: Vec<Pair>, pub field: Vec<f32> }
+
+priv fn kit() -> Kit {
+    let field: Vec<f32> = []
+    for _i in 0..VESSELS * SR * SZ * 4 { field.push(0.0) }
+    turn(mut field)
+    let v: Vec<Vessel> = []
+    for _i in 0..VESSELS { v.push(stand(0.0)) }
+    let drops: Vec<Drop> = []
+    let spare: Vec<Drop> = []
+    let none = Drop { x: 0.0, z: 0.0, vx: 0.0, vz: 0.0, red: 0.0, home: SPARE, ox: 0.0, oz: 0.0, rho: 0.0, gx: 0.0, gz: 0.0, gg: 0.0 }
+    for _i in 0..DROPS {
+        drops.push(none)
+        spare.push(none)
+    }
+    let starts: Vec<u32> = []
+    for _i in 0..CELLS + 2 { starts.push(0) }
+    let pairs: Vec<Pair> = []
+    for _i in 0..PAIRS { pairs.push(Pair { a: 0, b: 0, w: 0.0, nx: 0.0, nz: 0.0 }) }
+    let b = Bar { time: 0.0, into: 0.0, onto: 0.0, events: 0, hold: 0.0, to_x: 0.0, to_z: 0.0, was_x: 0.0, was_z: 0.0, seed: 7, had: 0.0, loose: 0.0 }
+    open(mut b, mut v, mut drops, field)
+    Kit { b, v, drops, spare, starts, pairs, field }
+}
+
+priv fn run(mut k: Kit, seconds: f32) {
+    for _i in 0..(seconds * 60.0).to_u64() { tick(mut k.b, mut k.v, mut k.drops, mut k.spare, mut k.starts, mut k.pairs, k.field) }
+}
+
+test "a standing bottle keeps every drop, at the depth it was filled" {
+    let k = kit()
+    run(mut k, 2.0)
+    assert k.v[VODKA].count == 1750.0 && k.v[TOMATO].count == 1500.0
+    let high: f32 = 0.0
+    let fast: f32 = 0.0
+    for d in k.drops {
+        if d.home == 1 {
+            high = std.f32.max(high, d.z)
+            fast += std.f32.hypot(d.vx, d.vz) / 1750.0
+        }
+    }
+    assert high > 0.165 && high < 0.2
+    assert fast < 0.05
+}
+
+test "a bottle raised beside the glass pours into it, and stops when put down" {
+    let k = kit()
+    grab(mut k.b, mut k.v, 2.0, 0.17, 0.1)
+    reach(mut k.b, 0.115, 0.25)
+    run(mut k, 2.5)
+    assert k.v[GLASS].count > 250.0
+    assert k.v[GLASS].red > 0.95
+    reach(mut k.b, 0.2, 0.1)
+    run(mut k, 0.5)
+    grab(mut k.b, mut k.v, -1.0, 0.0, 0.0)
+    run(mut k, 1.5)
+    let had = k.v[GLASS].count
+    run(mut k, 1.0)
+    assert k.v[GLASS].count == had
+    assert k.v[TOMATO].z < 0.001 && k.v[TOMATO].tilt.abs() < 0.01
+}
+
+test "it pours the same held by the neck" {
+    let k = kit()
+    grab(mut k.b, mut k.v, 1.0, -0.17, 0.26)
+    run(mut k, 0.5)
+    assert k.v[VODKA].tilt.abs() < 0.05
+    reach(mut k.b, -0.11, 0.255)
+    run(mut k, 2.5)
+    assert k.v[GLASS].count > 250.0
+}
+
+test "too much runs over the glass" {
+    let k = kit()
+    grab(mut k.b, mut k.v, 2.0, 0.17, 0.1)
+    reach(mut k.b, 0.11, 0.27)
+    run(mut k, 5.0)
+    grab(mut k.b, mut k.v, -1.0, 0.0, 0.0)
+    k.v[TOMATO].x = 0.17
+    grab(mut k.b, mut k.v, 1.0, -0.17, 0.1)
+    reach(mut k.b, -0.12, 0.27)
+    run(mut k, 5.0)
+    assert k.b.loose > 40.0
+    assert k.v[GLASS].count > 1000.0
+}
+
+test "a lifted glass tips out" {
+    let k = kit()
+    grab(mut k.b, mut k.v, 2.0, 0.17, 0.1)
+    reach(mut k.b, 0.115, 0.25)
+    run(mut k, 2.0)
+    grab(mut k.b, mut k.v, 0.0, 0.0, 0.08)
+    reach(mut k.b, 0.03, 0.33)
+    run(mut k, 3.0)
+    assert k.v[GLASS].count < 30.0
+}
+
+test "a bare hand draws the drink up out of the glass" {
+    let k = kit()
+    grab(mut k.b, mut k.v, 2.0, 0.17, 0.1)
+    reach(mut k.b, 0.115, 0.25)
+    run(mut k, 3.0)
+    grab(mut k.b, mut k.v, 3.0, 0.0, 0.17)
+    reach(mut k.b, 0.0, 0.2)
+    run(mut k, 1.5)
+    let up: f32 = 0.0
+    for d in k.drops { if d.home == LOOSE && d.z > 0.15 { up += 1.0 } }
+    assert up > 60.0
+}
