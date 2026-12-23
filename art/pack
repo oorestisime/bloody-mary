@@ -1,0 +1,14 @@
+#!/bin/sh
+# Packs art/out into docs/art: plates as WebP, fill levels as strips, bottles trimmed to their box.
+set -eu
+cd "$(dirname "$0")/.."; in=${IN:-art/out} out=docs/art; mkdir -p $out
+for f in $in/up-*.png $in/down-*.png $in/caught.png; do magick "$f" -quality 88 "$out/$(basename "$f" .png).webp"; done
+for k in absinthe champagne opal foam; do
+  magick $in/bowl-absinthe-0.png $(seq -f "$in/bowl-$k-%g.png" 1 12) +append -quality 92 $out/bowl-$k.webp
+done
+{ printf '{'; sep=''; for k in absinthe champagne; do for i in $(seq 0 13); do
+  f=$in/lift-$k-$i.png; box=$(magick "$f" -alpha extract -threshold 1% -format '%@' info:)
+  magick "$f" -crop "$box" +repage -quality 88 -define webp:alpha-quality=95 $out/lift-$k-$i.webp
+  printf '%s"lift-%s-%s":[%s]' "$sep" $k $i "$(echo "$box" | sed -E 's/([0-9]+)x([0-9]+)\+([0-9]+)\+([0-9]+)/\3,\4,\1,\2/')"; sep=','
+done; done; printf '}\n'; } > $out/lift.json
+du -sh $out

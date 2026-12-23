@@ -1,0 +1,297 @@
+/// Everything you hear, made from nothing: the room, the pour, her feet. Runs in its own copy of
+/// the module on the audio thread.
+namespace mary
+
+priv const RATE: f32 = 48000.0
+/// Four delay lines for the room, one after another in the tail buffer.
+pub const TAIL: u64 = 16384
+
+@repr(C)
+pub struct Sound {
+    // Set by the host.
+    pub flow: f32
+    pub level: f32
+    pub near: f32
+    pub gaze: f32
+    pub lamp: f32
+    pub fizz: f32
+    pub phase: f32
+    pub events: u32
+    // The synth's own.
+    pub seed: u32
+    /// Seconds, doubled so the clock still ticks an hour in.
+    pub t: f64
+    pub wet: u32
+    pub flow_s: f32
+    pub near_s: f32
+    pub hum: f32
+    pub drone: f32
+    pub drone2: f32
+    pub wind: f32
+    pub wind2: f32
+    pub bp1: f32
+    pub bp1b: f32
+    pub bp2: f32
+    pub bp2b: f32
+    pub blip: f32
+    pub blip_f: f32
+    pub blip_p: f32
+    pub hiss: f32
+    pub step: f64
+    pub step_n: f32
+    pub step_p: f32
+    pub breath: f64
+    pub breath_a: f32
+    pub breath_b: f32
+    pub beat: f32
+    pub beat_p: f32
+    pub clink: f64
+    pub gulp: f64
+    pub gulp_p: f32
+    pub bell: f64
+    pub lift: f64
+    pub scream: f64
+    pub scream_p: f32
+    pub spill: f64
+    pub whisper: f64
+    pub damp1: f32
+    pub damp2: f32
+    pub damp3: f32
+    pub damp4: f32
+    pub hush: f32
+}
+
+pub fn quiet() -> Sound {
+    Sound {
+        flow: 0.0, level: 0.0, near: 0.0, gaze: 0.0, lamp: 0.0, fizz: 0.0, phase: 0.0, events: 0
+        seed: 0, t: 0.0, wet: 0, flow_s: 0.0, near_s: 0.0, hum: 0.0, drone: 0.0, drone2: 0.0
+        wind: 0.0, wind2: 0.0, bp1: 0.0, bp1b: 0.0, bp2: 0.0, bp2b: 0.0, blip: 0.0, blip_f: 0.0
+        blip_p: 0.0, hiss: 0.0, step: 0.0, step_n: 0.0, step_p: 0.0, breath: 0.0, breath_a: 0.0, breath_b: 0.0
+        beat: 0.0, beat_p: 0.0, clink: 0.0, gulp: 0.0, gulp_p: 0.0, bell: 0.0, lift: 0.0, scream: 0.0
+        scream_p: 0.0, spill: 0.0, whisper: 0.0, damp1: 0.0, damp2: 0.0, damp3: 0.0, damp4: 0.0, hush: 0.0
+    }
+}
+
+@export("mary_quiet")
+pub fn web_quiet(mut s: Sound) { s = quiet() }
+
+@inline @overflow(wrap)
+priv fn roll(x: u32) -> u32 {
+    let a = x ^ (x << 13)
+    let b = a ^ (a >> 17)
+    b ^ (b << 5)
+}
+
+/// White noise, -1 to 1.
+priv fn noise(mut s: Sound) -> f32 {
+    s.seed = roll(s.seed | 1)
+    s.seed.to_f32() / 2147483648.0 - 1.0
+}
+
+/// Seconds since an event, or a huge number if it has not happened.
+priv fn since(at: f64, t: f64) -> f32 { if at <= 0.0 { 1000.0 } else { (t - at).to_f32() } }
+
+priv fn sine(turns: f32) -> f32 { (turns.fract() * 6.2831853).sin() }
+
+/// A resonant filter fed `x`; `a` and `b` are its memory.
+priv fn ring(mut a: f32, mut b: f32, x: f32, hz: f32, damping: f32) -> f32 {
+    let f = std.f32.min(2.0 * (3.1415927 * hz / RATE).sin(), 0.9)
+    a += f * b
+    let high = x - a - damping * b
+    b += f * high
+    b
+}
+
+priv fn heard(mut s: Sound) {
+    let e = s.events
+    let t = std.f64.max(s.t, 0.0001)
+    if e & STEP != 0 { s.step = t }
+    if e & CLINK != 0 { s.clink = t }
+    if e & GULP != 0 { s.gulp = t }
+    if e & BREATH != 0 { s.breath = t }
+    if e & SCREAM != 0 { s.scream = t }
+    if e & BELL != 0 { s.bell = t }
+    if e & LIFT != 0 { s.lift = t }
+    if e & SPILL != 0 { s.spill = t }
+    if e & WHISPER != 0 { s.whisper = t }
+    s.events = 0
+}
+
+/// Fill `out` with interleaved stereo. `tail` is the room's echo, `TAIL` long.
+@export("mary_sound")
+pub fn sound(mut s: Sound, mut tail: [f32], mut out: [f32]) {
+    if tail.len() < TAIL { return }
+    heard(mut s)
+    let dt = 1.0 / RATE
+    let frames = out.len() / 2
+    for i in 0..frames {
+        s.t += 1.0 / 48000.0
+        let t = s.t.to_f32()
+        s.flow_s += (s.flow - s.flow_s) * 0.0006
+        s.near_s += (s.near - s.near_s) * 0.00004
+        let n = noise(mut s)
+        let dread = std.f32.clamp(s.near_s / 8.0, 0.0, 1.0)
+        let dry: f32 = 0.0
+        let wet: f32 = 0.0
+        let left: f32 = 0.0
+        let right: f32 = 0.0
+
+        // The room: wind at the door, the lamp's mains hum.
+        let gust = 0.55 + 0.45 * (t * 0.23).sin() * (t * 0.071 + 1.0).sin()
+        let wind = ring(mut s.wind, mut s.wind2, n, 210.0 + 130.0 * gust, 0.35)
+        wet += wind * 0.009 * gust
+        s.hum = (s.hum + 60.0 * dt).fract()
+        let buzz = sine(s.hum * 2.0) * 0.5 + sine(s.hum * 4.0) * 0.25 + sine(s.hum * 6.0) * 0.2 + sine(s.hum * 14.0) * 0.06
+        dry += buzz * s.lamp * (0.0035 + 0.02 * (1.0 - s.lamp))
+
+        // Under it all, two low notes that cannot agree, louder as she comes.
+        s.drone = (s.drone + 41.2 * dt).fract()
+        s.drone2 = (s.drone2 + (43.65 + 0.4 * (t * 0.31).sin()) * dt).fract()
+        let low = sine(s.drone) + sine(s.drone2) + 0.4 * sine(s.drone * 3.0) + 0.4 * sine(s.drone2 * 3.0)
+        dry += low * (0.012 + 0.075 * dread * dread)
+        // A glass-rim whine from the mirror, only when you are looking into it.
+        wet += (sine((s.t * 1244.5).fract().to_f32()) + sine((s.t * 1318.5).fract().to_f32())) * 0.0045 * dread * dread * s.gaze
+
+        // Pouring: a rush through the air left in the glass, whose note climbs as it fills.
+        if s.flow_s > 0.001 {
+            let air = 0.024 + 0.134 * (1.0 - s.level)
+            let hz = 340.0 / (4.0 * air)
+            let rush = n * s.flow_s
+            let a = ring(mut s.bp1, mut s.bp1b, rush, hz, 0.09)
+            let b = ring(mut s.bp2, mut s.bp2b, rush, hz * 2.93, 0.16)
+            dry += a * 0.055 + b * 0.03 + rush * 0.006
+            if noise(mut s) > 1.0 - 0.0016 * s.flow_s {
+                s.blip = 1.0
+                s.blip_f = hz * (0.7 + 0.9 * std.f32.abs(noise(mut s)))
+                s.blip_p = 0.0
+            }
+        }
+        if s.blip > 0.001 {
+            // One bubble: a sine that rises as it dies.
+            s.blip *= 0.9984
+            s.blip_f *= 1.00002
+            s.blip_p = (s.blip_p + s.blip_f * dt).fract()
+            dry += sine(s.blip_p) * s.blip * 0.05
+        }
+
+        // Fizz: sparse ticks, sharpened.
+        if s.fizz > 0.01 {
+            let r = noise(mut s)
+            let tick = if r > 1.0 - 0.018 * s.fizz { noise(mut s) } else { 0.0 }
+            s.hiss += (tick - s.hiss) * 0.6
+            dry += (tick - s.hiss) * 0.075 * (0.4 + s.fizz) + n * 0.0016 * s.fizz
+        }
+
+        // A bare wet foot on boards, behind you.
+        let f = since(s.step, s.t)
+        if f < 0.5 {
+            s.step_p = if f < 0.0001 { 0.0 } else { s.step_p + (58.0 + 60.0 * (-f * 40.0).exp()) * dt }
+            s.step_n += (n - s.step_n) * 0.11
+            let body = sine(s.step_p) * (-f * 17.0).exp() + s.step_n * 1.5 * (-f * 34.0).exp() + s.step_n * 0.7 * (-(f - 0.085).abs() * 60.0).exp()
+            let loud = 0.1 + 0.45 * dread
+            let side = (s.step * 9.0).to_f32().sin()
+            wet += body * loud * 0.7
+            left += body * loud * (0.35 + 0.3 * side) * dread
+            right += body * loud * (0.35 - 0.3 * side) * dread
+        }
+
+        // Her breath, on one side, when she is behind you.
+        if s.near >= 7.0 && s.phase == PLAY || since(s.breath, s.t) < 2.6 {
+            let cycle = (since(s.breath, s.t) * 0.37).fract()
+            let shape = if cycle < 0.38 { (cycle / 0.38 * 3.1416).sin() } else { 0.75 * ((cycle - 0.38) / 0.62 * 3.1416).sin() }
+            let air = ring(mut s.breath_a, mut s.breath_b, n, if cycle < 0.38 { 1500.0 } else { 820.0 }, 0.7)
+            let rasp = 0.7 + 0.3 * sine((s.t * 31.0).fract().to_f32())
+            left += air * shape * shape * rasp * 0.24
+            right += air * shape * shape * rasp * 0.03
+        }
+
+        // Your heart.
+        if dread > 0.45 && s.phase == PLAY {
+            s.beat += dt * (1.1 + 1.1 * dread)
+            let b = s.beat.fract()
+            let thud = std.f32.min(b * 45.0, 1.0) * (-b * 26.0).exp() + 0.7 * (-std.f32.abs(b - 0.24) * 30.0).exp()
+            s.beat_p = (s.beat_p + 49.0 * dt).fract()
+            dry += sine(s.beat_p) * thud * 0.32 * (dread - 0.45)
+        }
+
+        // Glass on wood; a bottle lifted.
+        let c = since(s.clink, s.t)
+        if c < 1.2 {
+            let g = sine(c * 2310.0) * (-c * 9.0).exp() + 0.6 * sine(c * 5230.0) * (-c * 14.0).exp() + 0.35 * sine(c * 8120.0) * (-c * 24.0).exp()
+            wet += g * 0.07 + sine(c * 140.0) * (-c * 60.0).exp() * 0.2
+        }
+        let l = since(s.lift, s.t)
+        if l < 0.4 { wet += (sine(l * 880.0) * 0.4 + sine(l * 1930.0) * 0.2 + n * 0.3) * (-l * 38.0).exp() * 0.09 }
+
+        // Three swallows in the dark.
+        let g = since(s.gulp, s.t)
+        if g < 1.31 {
+            let k = (g / 0.44).fract() * 0.44
+            s.gulp_p = (s.gulp_p + (290.0 - 380.0 * std.f32.min(k, 0.5) + 90.0 * (k * 60.0).sin()) * dt).fract()
+            let e = (-(k - 0.07) * (k - 0.07) / 0.0011).exp()
+            left += sine(s.gulp_p) * e * 0.24
+            right += sine(s.gulp_p) * e * 0.12
+            wet += n * (-(k - 0.05) * (k - 0.05) / 0.0004).exp() * 0.03
+        }
+
+        let sp = since(s.spill, s.t)
+        if sp < 0.7 { dry += n * s.step_n * 0.5 * (-sp * 9.0).exp() + s.hiss * 0.1; s.step_n += (n - s.step_n) * 0.3 }
+
+        // Your own voice saying her name, or something repeating it.
+        let wh = since(s.whisper, s.t)
+        if wh < 1.1 {
+            let v = ring(mut s.breath_a, mut s.breath_b, n, 700.0 + 1300.0 * std.f32.abs((wh * 8.2).sin()), 0.3)
+            let syllable = std.f32.abs((wh * 11.4).sin()) * (1.0 - wh / 1.1)
+            left += v * syllable * 0.06
+            right += v * syllable * 0.1
+            wet += v * syllable * 0.08
+        }
+
+        // A church somewhere, striking.
+        let b = since(s.bell, s.t)
+        if b < 7.0 {
+            let d = (-b * 0.75).exp()
+            wet += (sine(b * 196.0) * d + 0.7 * sine(b * 233.6) * (-b * 1.1).exp() + 0.5 * sine(b * 392.8) * (-b * 1.4).exp() + 0.35 * sine(b * 590.0) * (-b * 2.2).exp()) * 0.05
+        }
+
+        // She has you: silence, then everything at once, then nothing.
+        let x = since(s.scream, s.t)
+        if x < 0.9 { s.hush = 1.0 - std.f32.min(x * 8.0, 1.0) }
+        else if x < 2.1 {
+            let k = x - 0.9
+            s.hush = 0.0
+            let hz = 640.0 + 520.0 * std.f32.min(k * 5.0, 1.0) + 60.0 * sine(k * 13.0) - 260.0 * k
+            s.scream_p = (s.scream_p + hz * dt).fract()
+            let voice = (s.scream_p * 2.0 - 1.0) + ((s.scream_p * 1.5 + 0.2).fract() * 2.0 - 1.0) * 0.7 + sine(s.scream_p * 2.03) * 0.6
+            let throat = ring(mut s.bp1, mut s.bp1b, voice * 0.4 + n * 0.8, 1900.0 + 500.0 * sine(k * 7.0), 0.25)
+            let hit = sine(k * 38.0) * (-k * 5.0).exp() * 0.9
+            let cry = (throat * 0.3 + voice * 0.12) * std.f32.min(k * 40.0, 1.0)
+            left += (cry + hit)
+            right += cry * 0.92 + hit
+        } else if s.phase == CAUGHT { s.hush = 0.0 } else {
+            // The room comes back when you do.
+            s.hush += (1.0 - s.hush) * 0.0001
+        }
+
+        // The room answers: four crossed delays, damped like wood and felt.
+        let w = s.wet.to_u64()
+        let send = wet * s.hush
+        let a1 = tail[(w + 4096 - 2731) % 4096]
+        let a2 = tail[4096 + (w + 4096 - 3163) % 4096]
+        let a3 = tail[8192 + (w + 4096 - 3571) % 4096]
+        let a4 = tail[12288 + (w + 4096 - 4019) % 4096]
+        s.damp1 += (a1 - s.damp1) * 0.42
+        s.damp2 += (a2 - s.damp2) * 0.42
+        s.damp3 += (a3 - s.damp3) * 0.38
+        s.damp4 += (a4 - s.damp4) * 0.38
+        let mean = (s.damp1 + s.damp2 + s.damp3 + s.damp4) * 0.5
+        tail[w] = send + (s.damp1 - mean) * 0.86
+        tail[4096 + w] = send + (s.damp2 - mean) * 0.86
+        tail[8192 + w] = send + (s.damp3 - mean) * 0.86
+        tail[12288 + w] = send + (s.damp4 - mean) * 0.86
+        s.wet = ((w + 1) % 4096).to_u32()
+        let own = if x >= 0.9 && x < 2.1 { 1.0 } else { s.hush }
+        out[i * 2] = ((dry * s.hush + send * 0.6 + left * own + (s.damp1 + s.damp3) * 0.55) * 1.7).tanh()
+        out[i * 2 + 1] = ((dry * s.hush + send * 0.6 + right * own + (s.damp2 + s.damp4) * 0.55) * 1.7).tanh()
+    }
+}

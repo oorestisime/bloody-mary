@@ -1,0 +1,9 @@
+/// Bloody Mary: a bartending game. Fluid, rules, motion and sound are Blood; the browser draws.
+Package {
+    name: "mary"
+    version: "0.1.0"
+    src: "src"
+    deps: [Dep { name: "motion", source: .Blood, caps: [] }]
+    caps: []
+    ffi: Ffi { symbols: ["mary_*"] }
+}

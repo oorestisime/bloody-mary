@@ -1,0 +1,44 @@
+/// The shape of the glass, the same one art/scene.js models: heights run from 0 at the floor to 1 at
+/// the rim, volumes from 0 to 1 brim-full, widths in units of the glass's depth.
+namespace mary
+
+/// Widest inside radius, over the depth of the bowl.
+pub const WIDE: f32 = 0.22015
+/// Height of one engraved mark; the sixth is a finger below the rim.
+pub const MARK: f32 = 0.15
+
+/// Inside radius at height `s`: a bowl closing to a point below, drawing in slightly to the lip.
+pub fn radius(s: f32) -> f32 {
+    let q = 1.0 - std.f32.clamp(s / 0.35, 0.0, 1.0)
+    let k = std.f32.clamp((s - 0.35) / 0.65, 0.0, 1.0)
+    WIDE * (1.0 - q * q).sqrt() * (1.0 - 0.1 * k * k.sqrt())
+}
+
+priv const SLICES: u64 = 96
+
+/// Share of the glass's whole volume below height `s`.
+pub fn volume(s: f32) -> f32 {
+    let below: f32 = 0.0
+    let all: f32 = 0.0
+    for i in 0..SLICES {
+        let h = (i.to_f32() + 0.5) / 96.0
+        let r = radius(h)
+        all += r * r
+        // The slice the surface cuts counts for the part under it.
+        below += r * r * std.f32.clamp(s * 96.0 - i.to_f32(), 0.0, 1.0)
+    }
+    below / all
+}
+
+/// Height a volume stands at. More than the glass holds stands at the rim.
+pub fn level(v: f32) -> f32 {
+    if v <= 0.0 { return 0.0 }
+    if v >= 1.0 { return 1.0 }
+    let lo: f32 = 0.0
+    let hi: f32 = 1.0
+    for _i in 0..18 {
+        let mid = (lo + hi) * 0.5
+        if volume(mid) < v { lo = mid } else { hi = mid }
+    }
+    (lo + hi) * 0.5
+}

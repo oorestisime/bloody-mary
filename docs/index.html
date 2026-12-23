@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Bloody Mary</title>
+<meta name="description" content="It is 3am and the bar is empty, but the mirror is not. She only moves when you look away.">
+<meta name="theme-color" content="#050403">
+<meta property="og:title" content="Bloody Mary">
+<meta property="og:description" content="Make her drinks. She only moves when you look away.">
+<meta property="og:image" content="art/card.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><path d='M9 4h14l-2 24H11z' fill='%239d1408'/></svg>">
+<style>
+@font-face { font-family: "Reenie Beanie"; src: url(fonts/ReenieBeanie.woff2) format("woff2") }
+@font-face { font-family: "IM Fell English"; src: url(fonts/IMFellEnglish.woff2) format("woff2") }
+@font-face { font-family: "IM Fell English"; font-style: italic; src: url(fonts/IMFellEnglish-Italic.woff2) format("woff2") }
+* { box-sizing: border-box; margin: 0 }
+html, body { height: 100%; background: #050403; color: #e9d9b8; overflow: hidden; overscroll-behavior: none; font: 20px/1.4 "IM Fell English", Georgia, serif; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent }
+canvas { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; opacity: 0; transition: opacity 2.4s }
+[data-ready] canvas { opacity: 1 }
+#load { position: fixed; inset: 50% 0 auto; width: 140px; height: 1px; margin: auto; background: linear-gradient(#e9d9b8 0 0) 0 / calc(var(--got, 0) * 100%) no-repeat #e9d9b822; transition: opacity .6s }
+[data-ready] #load { opacity: 0 }
+.card { position: fixed; inset: auto 0 0; padding: 0 24px max(6vh, env(safe-area-inset-bottom)); text-align: center; opacity: 0; visibility: hidden; transition: opacity .7s, visibility .7s; text-shadow: 0 1px 14px #000 }
+[data-ready][data-at=title] #title, [data-ready][data-at=end] #end { opacity: 1; visibility: visible }
+button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; padding: 10px 18px; text-shadow: inherit; touch-action: manipulation }
+button:focus-visible { outline: 1px solid #e9d9b8; outline-offset: 2px }
+#say { font-size: clamp(58px, 12vw, 132px); line-height: 1; letter-spacing: -.02em; color: #c4210f; padding: 4px 24px 12px; transition: color .3s, transform .1s }
+#say:hover { color: #e2341d } #say:active { transform: scale(.985) }
+#title p { color: #e9d9b8b0; font-style: italic }
+#end { inset: 0; display: grid; place-content: center; padding: 24px }
+#end h2 { font: italic clamp(48px, 9vw, 96px)/1 "IM Fell English", serif; color: #d62a16 }
+#end p { margin: 14px 0 26px } #end button { border-bottom: 1px solid #e9d9b855; margin: 0 10px } #end button:hover { border-color: currentColor }
+#hint { position: fixed; inset: auto 0 max(4vh, env(safe-area-inset-bottom)); padding: 0 24px; text-align: center; font-style: italic; opacity: 0; text-shadow: 0 0 12px #000, 0 1px 3px #000; pointer-events: none }
+#hint.on { animation: say .9s both }
+@keyframes say { from { opacity: 0 } to { opacity: .92 } }
+#mute { position: fixed; right: max(8px, env(safe-area-inset-right)); top: max(6px, env(safe-area-inset-top)); font-size: 16px; font-style: italic; opacity: .5 }
+#mute:hover { opacity: 1 } #mute[aria-pressed=true] { text-decoration: line-through }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
+</style>
+<body data-at="title">
+<canvas aria-label="A bar at three in the morning, a glass, two bottles, and a mirror"></canvas>
+<div id="load" role="progressbar" aria-label="Loading"></div>
+<main class="card" id="title">
+  <button id="say">Bloody Mary</button>
+  <p>Headphones on. There is one loud scare.</p>
+</main>
+<section class="card" id="end">
+  <h2 id="result"></h2><p id="score"></p>
+  <div><button id="again">Again</button><button id="share">Share</button></div>
+</section>
+<p id="hint"></p>
+<p id="order" class="sr" aria-live="polite"></p>
+<button id="mute" aria-pressed="false">sound</button>
+<script type="module" src="main.js"></script>

@@ -1,0 +1,6 @@
+#!/bin/sh
+# Compiles src/ to docs/mary.wasm. Needs Blood 0.0.19 and wasm-ld.
+set -eu
+cd "$(dirname "$0")"; export PATH="$HOME/.blood/bin:$PATH"
+blood pkg lock
+blood build mary --emit cdylib --target wasm32-unknown-unknown --release --opt 3 -o docs/mary.wasm

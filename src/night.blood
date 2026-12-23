@@ -1,0 +1,359 @@
+/// The night: five orders of the same drink, and the woman in the mirror. She moves only while you
+/// are looking down.
+namespace mary
+
+pub const TITLE: f32 = 0.0
+pub const PLAY: f32 = 1.0
+/// The lamp is out: she is at the glass.
+pub const DARK: f32 = 2.0
+pub const CAUGHT: f32 = 3.0
+pub const DAWN: f32 = 4.0
+
+pub const ORDERS: f32 = 5.0
+/// Where she stands when she has reached you.
+pub const HERE: f32 = 8.0
+
+/// Sounds asked for since the host last looked, as bits.
+pub const STEP: u32 = 1
+pub const CLINK: u32 = 2
+pub const GULP: u32 = 4
+pub const POP: u32 = 8
+pub const BREATH: u32 = 16
+pub const SCREAM: u32 = 32
+pub const BELL: u32 = 64
+pub const LIFT: u32 = 128
+pub const WHISPER: u32 = 256
+pub const SPILL: u32 = 512
+
+/// Everything the host reads, one f32 (or u32) after another, in this order.
+@repr(C)
+pub struct Night {
+    pub phase: f32
+    /// Seconds in this phase, and seconds since you sat down.
+    pub since: f32
+    pub clock: f32
+    /// 0 looking down at the glass, 1 up at the mirror.
+    pub gaze: f32
+    pub lift_a: f32
+    pub lift_c: f32
+    /// 0 across the room, 8 behind you.
+    pub near: f32
+    /// 1 with the lamp steady, 0 dark.
+    pub lamp: f32
+    /// Height of the liquid, and of the foam standing on it.
+    pub level: f32
+    pub head: f32
+    /// Share of the drink that is absinthe.
+    pub share: f32
+    /// The falling stream: which bottle (0 absinthe, 1 champagne), the heights of its ends over the
+    /// glass floor in units of the glass's depth, and its thickness from 0 to 1.
+    pub stream: f32
+    pub top: f32
+    pub foot: f32
+    pub thick: f32
+    /// Order number from 0, and how much of the writing has appeared.
+    pub order: f32
+    pub ink: f32
+    /// Her opinion of the last drink: 0 none yet, 1 no, 2 it will do, 3 perfect.
+    pub verdict: f32
+    pub perfect: f32
+    /// Times you have said her name.
+    pub called: f32
+    pub fizz: f32
+    pub events: u32
+    // Below here only the rules look.
+    pub absinthe: f32
+    pub champagne: f32
+    pub foam: f32
+    pub started: f32
+    pub first: f32
+    pub gaze_v: f32
+    pub lift_a_v: f32
+    pub lift_c_v: f32
+    pub fall: f32
+    pub stare: f32
+    pub blink: f32
+    pub reach: f32
+    pub held: f32
+    pub looking: f32
+    pub misses: f32
+    pub spilled: f32
+}
+
+/// An order: which bottle goes in first (0 absinthe, 1 champagne), to which mark, and the mark the
+/// other brings it up to.
+@derive(Copy)
+pub struct Order { pub first: f32, pub to: f32, pub then: f32 }
+
+pub fn order(n: f32) -> Order {
+    if n < 1.0 { Order { first: 0.0, to: 2.0, then: 5.0 } }
+    else if n < 2.0 { Order { first: 0.0, to: 3.0, then: 6.0 } }
+    else if n < 3.0 { Order { first: 1.0, to: 4.0, then: 5.0 } }
+    else if n < 4.0 { Order { first: 0.0, to: 1.0, then: 6.0 } }
+    else { Order { first: 1.0, to: 3.0, then: 6.0 } }
+}
+
+pub fn Night.new() -> Night {
+    Night {
+        phase: TITLE, since: 0.0, clock: 0.0, gaze: 1.0, lift_a: 0.0, lift_c: 0.0, near: 0.0, lamp: 1.0
+        level: 0.0, head: 0.0, share: 0.0, stream: 0.0, top: 0.0, foot: 0.0, thick: 0.0
+        order: 0.0, ink: 0.0, verdict: 0.0, perfect: 0.0, called: 0.0, fizz: 0.0, events: 0
+        absinthe: 0.0, champagne: 0.0, foam: 0.0, started: 0.0, first: 0.0
+        gaze_v: 0.0, lift_a_v: 0.0, lift_c_v: 0.0, fall: 0.0, stare: 0.0, blink: 0.0, reach: 0.0
+        held: 0.0, looking: 1.0, misses: 0.0, spilled: 0.0
+    }
+}
+
+/// How well a drink matches its order: 3 perfect, 2 it will do, 1 no.
+pub fn judge(o: Order, first: f32, started: f32, total: f32) -> f32 {
+    if total <= started + 0.0001 || first != o.first { return 1.0 }
+    let a = std.f32.abs(level(started) / MARK - o.to)
+    let b = std.f32.abs(level(total) / MARK - o.then)
+    if a < 0.28 && b < 0.28 { 3.0 } else if a < 0.7 && b < 0.7 { 2.0 } else { 1.0 }
+}
+
+/// Seconds she takes to cross the room if you never look up.
+pub fn crossing(n: f32) -> f32 { 22.0 + 36.0 / (1.0 + 0.9 * n) }
+
+/// The mouth of a pouring bottle, over the glass floor in glass depths.
+priv const MOUTH: f32 = 1.42
+/// Tilt at which the first drop leaves the bottle.
+pub const LIP: f32 = 0.74
+
+priv fn say(mut n: Night, what: u32) { n.events = n.events | what }
+
+priv fn enter(mut n: Night, phase: f32) {
+    n.phase = phase
+    n.since = 0.0
+}
+
+priv fn empty(mut n: Night) {
+    n.absinthe = 0.0
+    n.champagne = 0.0
+    n.foam = 0.0
+    n.started = 0.0
+    n.thick = 0.0
+    n.top = MOUTH
+    n.foot = MOUTH
+}
+
+/// Say her name. The third time, she comes.
+pub fn call(mut n: Night) {
+    if n.phase != TITLE || n.called >= 3.0 { return }
+    n.called += 1.0
+    n.since = 0.0
+    say(mut n, WHISPER)
+}
+
+/// Slide the glass over to her.
+pub fn serve(mut n: Night) {
+    if n.phase != PLAY || n.absinthe + n.champagne < 0.02 || n.thick > 0.0 { return }
+    n.verdict = judge(order(n.order), n.first, n.started, n.absinthe + n.champagne)
+    say(mut n, CLINK)
+    enter(mut n, DARK)
+}
+
+/// `held` is 0 for empty hands, 1 for the absinthe, 2 for the champagne. `looking` is 1 with your
+/// eyes on the mirror.
+pub fn act(mut n: Night, held: f32, looking: f32) {
+    n.held = if n.phase == PLAY { held } else { 0.0 }
+    n.looking = looking
+}
+
+priv fn spring(mut x: f32, mut v: f32, to: f32, seconds: f32, dt: f32) {
+    let p = motion.sample(motion.Spring { duration: seconds, bounce: 0.0 }, x, v, to, dt)
+    x = p.x
+    v = p.v
+}
+
+/// Raise or lower a bottle: quickly to the lip of pouring, then slowly, so the pour can be held thin.
+priv fn hold(mut x: f32, mut v: f32, up: bool, dt: f32) {
+    if up && x > LIP - 0.03 {
+        v = 0.0
+        x = std.f32.min(x + dt * 0.21, 1.0)
+    } else {
+        spring(mut x, mut v, if up { LIP + 0.06 } else { 0.0 }, if up { 0.5 } else { 0.42 }, dt)
+    }
+}
+
+/// Glasses a second out of a bottle at this tilt.
+pub fn rate(tilt: f32, champagne: bool) -> f32 {
+    let q = std.f32.clamp((tilt - LIP) / (1.0 - LIP), 0.0, 1.0)
+    if q <= 0.0 { 0.0 } else { (0.018 + 0.2 * q * q.sqrt()) * (if champagne { 1.15 } else { 0.8 }) }
+}
+
+priv fn pour(mut n: Night, dt: f32) {
+    let a = rate(n.lift_a, false)
+    let c = rate(n.lift_c, true)
+    let out = std.f32.max(a, c)
+    let surface = std.f32.max(n.level, n.head)
+    if out > 0.0 {
+        if n.thick <= 0.0 {
+            n.stream = if c > a { 1.0 } else { 0.0 }
+            n.foot = MOUTH
+            n.fall = 1.2
+        }
+        n.top = MOUTH
+        n.thick += (std.f32.clamp(out / 0.2, 0.16, 1.0) - n.thick) * std.f32.min(dt * 14.0, 1.0)
+    } else if n.thick > 0.0 {
+        // The last of it is still in the air.
+        n.top -= (4.0 + 30.0 * (MOUTH - n.top)) * dt * 0.6
+        if n.top <= surface {
+            n.thick = 0.0
+            return
+        }
+    } else { return }
+    // Sinking foam lets the stream down with it; only a new stream has to fall.
+    if n.foot > surface + 0.06 {
+        n.fall += 73.0 * dt
+        n.foot = std.f32.max(n.foot - n.fall * dt, surface)
+        return
+    }
+    n.foot = surface
+    let champ = n.stream == 1.0
+    let q = (if out > 0.0 { out } else { 0.03 }) * dt
+    let before = n.absinthe + n.champagne
+    if before <= 0.0 { n.first = n.stream }
+    // What went in before the second bottle is the first measure.
+    if champ { n.champagne += q } else { n.absinthe += q }
+    if n.stream == n.first && (if champ { n.absinthe } else { n.champagne }) <= 0.0 { n.started = n.absinthe + n.champagne }
+    if champ {
+        // Gently poured champagne barely heads; thrown in, it triples.
+        let hard = q / dt / 0.23
+        n.foam += q * (0.3 + 2.1 * hard * hard)
+        n.fizz = std.f32.min(n.fizz + dt * 1.4, 1.0)
+    }
+}
+
+priv fn settle(mut n: Night, dt: f32) {
+    let liquid = n.absinthe + n.champagne
+    let gone = n.foam * (1.0 - (-dt / 1.5).exp()) + std.f32.min(n.foam, 0.012 * dt)
+    n.foam -= gone
+    if liquid + n.foam > 1.0 {
+        let over = liquid + n.foam - 1.0
+        n.foam = std.f32.max(n.foam - over, 0.0)
+        if liquid > 1.0 {
+            let keep = 1.0 / liquid
+            n.absinthe *= keep
+            n.champagne *= keep
+        } else {
+            // Foam carries champagne out with it.
+            n.champagne = std.f32.max(n.champagne - over * 0.22, 0.0)
+        }
+        n.spilled += over
+        if n.spilled > 0.05 {
+            // Wasting it annoys her.
+            n.spilled = 0.0
+            n.near = std.f32.min(n.near + 0.6, HERE)
+            say(mut n, SPILL)
+        }
+    }
+    let now = n.absinthe + n.champagne
+    n.level = level(now)
+    n.head = level(std.f32.min(now + n.foam, 1.0))
+    n.share = if now > 0.0 { n.absinthe / now } else { 0.0 }
+    n.fizz = std.f32.max(n.fizz - dt * 0.05, if n.champagne > 0.01 { 0.22 } else { 0.0 })
+}
+
+/// She walks in bursts: a step, a wait, two steps.
+priv fn haunt(mut n: Night, dt: f32) {
+    let unseen = n.gaze < 0.4 || n.lamp < 0.05
+    if unseen && n.near < HERE {
+        let was = n.near.floor()
+        let t = n.clock
+        let gait = std.f32.max(0.0, 0.9 + 0.8 * (t * 1.7).sin() + 0.7 * (t * 2.9 + 1.0).sin())
+        n.near = std.f32.min(n.near + dt * HERE / crossing(n.order) * gait, HERE)
+        if n.near.floor() > was {
+            say(mut n, if n.near >= HERE { BREATH } else { STEP })
+        }
+    }
+    if n.near >= HERE && unseen {
+        n.reach += dt
+        if n.reach > 2.2 {
+            say(mut n, SCREAM)
+            enter(mut n, CAUGHT)
+        }
+    } else { n.reach = std.f32.max(n.reach - dt * 0.35, 0.0) }
+    // Stare too long and the lamp gives out, and then nobody is looking at her.
+    if n.blink > 0.0 {
+        n.blink -= dt
+        if n.blink <= 0.0 { n.near = std.f32.min(n.near.floor() + 1.0, HERE) }
+    } else if n.gaze > 0.6 {
+        n.stare += dt
+        if n.stare > 6.5 {
+            n.stare = 2.0
+            n.blink = 0.5
+            say(mut n, STEP)
+        }
+    } else { n.stare = std.f32.max(n.stare - dt * 1.5, 0.0) }
+}
+
+priv fn light(n: Night) -> f32 {
+    let t = n.clock * 41.0
+    let hum = 0.985 + 0.015 * (t * 0.31).sin()
+    if n.phase == DARK { return if n.since < 0.35 { hum * (1.0 - n.since / 0.35) } else if n.since > 3.1 { std.f32.min((n.since - 3.1) * 4.0, 1.0) } else { 0.0 } }
+    if n.blink > 0.0 { return 0.0 }
+    if n.phase == CAUGHT { return if n.since < 0.9 { 0.0 } else if n.since < 2.1 { 0.7 + 0.3 * (t * 1.9).sin() } else { 0.0 } }
+    if n.phase == TITLE && n.called >= 3.0 { return std.f32.max(0.0, 1.0 - n.since * 3.0) }
+    // Guttering, worse the longer you stare and the closer she is.
+    let bad = std.f32.clamp((n.stare - 3.8) / 2.7, 0.0, 1.0) + (if n.near > 6.5 { 0.35 } else { 0.0 })
+    let flick = (t * 0.7).sin() * (t * 1.13).sin() * (t * 0.37).sin()
+    hum - bad * std.f32.clamp(flick * 1.6, 0.0, 0.8)
+}
+
+/// The host calls this a fixed number of times a second.
+pub fn tick(mut n: Night, dt: f32) {
+    n.since += dt
+    n.clock += dt
+    let up = if n.phase == TITLE || n.phase == DAWN || n.phase == CAUGHT { 1.0 } else { n.looking }
+    spring(mut n.gaze, mut n.gaze_v, up, 0.42, dt)
+    let a = n.held == 1.0 && n.lift_c < 0.3
+    let c = n.held == 2.0 && n.lift_a < 0.3
+    let rested = n.lift_a < 0.02 && n.lift_c < 0.02
+    hold(mut n.lift_a, mut n.lift_a_v, a, dt)
+    hold(mut n.lift_c, mut n.lift_c_v, c, dt)
+    if rested && (a || c) { say(mut n, LIFT) }
+    pour(mut n, dt)
+    settle(mut n, dt)
+    n.lamp = light(n)
+    if n.phase == TITLE {
+        n.ink = std.f32.min(n.ink + dt * 0.8, 1.0)
+        if n.called >= 3.0 && n.since > 1.6 {
+            n.ink = 0.0
+            enter(mut n, PLAY)
+            say(mut n, BELL)
+        }
+    } else if n.phase == PLAY {
+        // Writing appears when nobody is watching the glass it appears on.
+        n.ink = std.f32.min(n.ink + dt * 1.1, 1.0)
+        haunt(mut n, dt)
+    } else if n.phase == DARK {
+        if n.since > 1.0 && n.since - dt <= 1.0 { say(mut n, GULP) }
+        if n.since > 2.5 && n.since - dt <= 2.5 {
+            say(mut n, CLINK)
+            finish(mut n)
+        }
+        if n.since > 3.4 {
+            if n.order >= ORDERS {
+                enter(mut n, DAWN)
+                say(mut n, BELL)
+            } else { enter(mut n, PLAY) }
+        }
+    }
+}
+
+/// She has drunk it.
+priv fn finish(mut n: Night) {
+    n.ink = 0.0
+    n.stare = 0.0
+    n.reach = 0.0
+    if n.verdict >= 2.0 {
+        n.order += 1.0
+        if n.verdict == 3.0 { n.perfect += 1.0 }
+        n.near = std.f32.max(n.near - (if n.verdict == 3.0 { 6.0 } else { 3.5 }), 0.0)
+    } else {
+        n.misses += 1.0
+        n.near = std.f32.min(n.near + 1.0, 7.0)
+    }
+    empty(mut n)
+}
