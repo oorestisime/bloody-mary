@@ -126,7 +126,7 @@ await page.evaluate(async ({ files, asleep, lit }) => {
 
 fs.mkdirSync(out, { recursive: true })
 const silent = `${out}/teaser-silent.mp4`, log = [], cuts = []
-const video = stills ? null : spawn('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'image2pipe', '-framerate', `${FPS}`, '-c:v', 'mjpeg', '-i', '-', '-c:v', 'libx264', '-crf', '20', '-maxrate', '16M', '-bufsize', '24M', '-preset', 'slow', '-pix_fmt', 'yuv420p', silent], { stdio: ['pipe', 'inherit', 'inherit'] })
+const video = stills ? null : spawn('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'image2pipe', '-framerate', `${FPS}`, '-c:v', 'mjpeg', '-i', '-', '-c:v', 'libx264', '-crf', '20', '-maxrate', '16M', '-bufsize', '24M', '-preset', 'slow', '-vf', 'scale=in_range=pc:in_color_matrix=bt601:out_range=tv:out_color_matrix=bt709,format=yuv420p', '-color_range', 'tv', '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', silent], { stdio: ['pipe', 'inherit', 'inherit'] })
 let n = 0
 for (const shot of SHOTS) {
   const frames = Math.round(shot.long * FPS); cuts.push(n / FPS)
