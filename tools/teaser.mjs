@@ -18,7 +18,7 @@ const SHOTS = [
     long: 7.4, from: 413, speed: t => t < 4 ? mix(.075, .11, t / 4) : mix(.11, 1, ease((t - 4) / 2.0)),
     view: t => { const k = ease((t - 3.7) / 3.5); return [mix(mix(.002, .004, t / 4), .012, k), mix(mix(.0405, .0385, ease(t / 4.4)), .172, k), geo(mix(.027, .034, clamp(t / 4)), .42, k)] },
     bars: t => ease((t - 3.9) / 1.4), lamp: t => dips(t, [[5.72, .07, .25], [5.85, .05, .5]]) * mix(.62, 1, ease((t - 3.6) / 2)), haze: t => 1 - ease((t - 3.8) / 1.6),
-    bg: t => { const k = ease((t - 3.7) / 3.5); return [.5, .56, mix(.30, .62, k), .35] }, plate: 'wide', fade: t => ease(t / 1.1), shake: t => mix(.35, 1, ease((t - 3.7) / 3)), soft: t => mix(.38, .55, ease((t - 4) / 2)),
+    bg: t => { const k = ease((t - 3.7) / 3.5); return [.5, .56, mix(.30, .62, k), .35] }, plate: 'wide', fade: t => mix(.85, 1, ease(t / 1.1)), shake: t => mix(.35, 1, ease((t - 3.7) / 3)), soft: t => mix(.38, .55, ease((t - 4) / 2)),
   },
   { long: 2.35, insert: true, lamp: () => 1, shake: t => 1 + 9 * (t > .22 && t < .62 ? 1 : 0) * .5, buzz: t => t > .22 && t < .62 || t > .8 && t < 1.1, on: t => ease((t - .2) / .12) },
   { // She likes it.
