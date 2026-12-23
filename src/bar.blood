@@ -273,3 +273,11 @@ pub fn tick(mut b: Bar, mut v: [Vessel], mut drops: [Drop], mut spare: [Drop], m
 }
 
 priv fn pose(was: Vessel, v: Vessel, dt: f32) -> Pose { Pose { x: v.x, z: v.z, s: v.tilt.sin(), c: v.tilt.cos(), vx: (v.x - was.x) / dt, vz: (v.z - was.z) / dt, spin: (v.tilt - was.tilt) / dt } }
+
+/// Drink it. `from` is how deep it was, `t` how much of it is gone, 0 to 1: the level goes down in
+/// three swallows.
+pub fn drink(v: [Vessel], mut drops: [Drop], from: f32, t: f32) {
+    let gone = t - (t * 18.849556).sin() / 18.849556
+    let top = v[GLASS].z + 0.0125 + (from + 0.012) * (1.0 - gone)
+    for i in 0..DROPS { if drops[i].home == 0 && (drops[i].z > top || t >= 1.0) { drops[i].home = SPARE } }
+}

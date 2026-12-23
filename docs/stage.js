@@ -8,7 +8,7 @@ layout(location=0) in vec4 at; layout(location=1) in float red; layout(location=
 uniform vec4 view; uniform float size, lying; out vec2 q; flat out vec4 what;
 void main(){
   q=vec2(gl_VertexID&1,gl_VertexID>>1)*2.-1.;
-  float fast=length(at.zw), pull=home==3u?min(fast*.9,1.6):0.;
+  float fast=length(at.zw), pull=home==3u?min(fast*.9,1.6):home==0u?clamp((fast-.45)*4.,0.,2.2):0.;
   vec2 along=fast>.01?at.zw/fast:vec2(1,0), off=q*size*vec2(1.+pull,1.-.22*pull);
   vec2 p=at.xy+along*off.x+vec2(-along.y,along.x)*off.y;
   // Loose and held, and how much of each is tomato. The widest layer has what is on the bar instead of held.
@@ -23,7 +23,7 @@ const SCENE = `#version 300 es
 precision highp float; precision highp sampler2DArray;
 out vec4 color;
 uniform sampler2D sharp, soft, wide, print, turned; uniform sampler2DArray shape;
-uniform vec4 view; uniform vec2 res; uniform float hold; uniform vec2 hand;
+uniform vec4 view; uniform vec2 res; uniform float hold, time; uniform vec2 hand;
 uniform vec4 pose[3];   // x, z, sin, cos
 uniform vec4 span[3];   // height covered, lip, radius at the lip, which label
 uniform vec2 fill[3];   // how full, how red
@@ -37,6 +37,14 @@ vec4 W(vec2 p){ return textureLod(wide,screen(p),0.)/128.; }
 
 float hash(float n){ return fract(sin(n*91.7)*4375.5); }
 float wave(float x){ float i=floor(x),f=fract(x); return mix(hash(i),hash(i+1.),f*f*(3.-2.*f)); }
+float speck(vec2 p){ vec3 q=fract(vec3(p.xyx)*.1031); q+=dot(q,q.yzx+33.33); return fract((q.x+q.y)*q.z); }
+float smoke(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f); return mix(mix(speck(i),speck(i+vec2(1,0)),f.x),mix(speck(i+vec2(0,1)),speck(i+1.),f.x),f.y); }
+// Where two drinks meet they fold into each other in threads finer than the drops that carry them.
+vec2 folds(vec2 p){
+  vec2 a=p*vec2(150.,105.)+vec2(0.,time*.22), w=vec2(smoke(a),smoke(a+41.3))-.5;
+  vec2 b=p*vec2(420.,300.)+w*3.2-vec2(time*.10,-time*.31); w+=.55*(vec2(smoke(b),smoke(b+17.7))-.5);
+  vec2 c=p*vec2(1150.,820.)+w*5.; return w+.26*(vec2(smoke(c),smoke(c+9.1))-.5);
+}
 float bell(float x){ return exp(-x*x); }
 
 // What is behind everything: cold light through smoke.
@@ -79,7 +87,7 @@ vec3 scene(vec2 p, float px){
     c=mix(c,mix(c*.8,vec3(.040,.0007,.0011),1.-exp(-l.y*6.)),a);
     c+=mix(vec3(.10,.17,.18),vec3(.34,.018,.02),l.y)*a*smoothstep(.0022,0.,l.x)*.35;
   }
-  float held=0.;
+  float held=0., off=0.;
   for(int k=0;k<3;k++){
     vec2 d=p-pose[k].xy; float s=pose[k].z, co=pose[k].w;
     vec2 l=vec2(d.x*co-d.y*s,d.x*s+d.y*co);
@@ -111,7 +119,11 @@ vec3 scene(vec2 p, float px){
       float front=smoothstep(1.-w,1.+w,near), top=smoothstep(1.-w,1.+w,far)*(1.-front);
       if(front+top>0.){
         vec4 a0=S(q), b0=B(q);
-        float red=clamp((a0.w*.6+b0.w*.4)/max(a0.y*.6+b0.y*.4,.001),0.,1.);
+        float red=clamp((a0.w*.6+b0.w*.4)/max(a0.y*.6+b0.y*.4,.001),0.,1.), blend=4.*red*(1.-red);
+        if(blend>.02){
+          vec2 fold=q+folds(l)*.0105*sqrt(blend); vec4 a1=S(fold), b1=B(fold);
+          red=clamp((a1.w*.75+b1.w*.25)/max(a1.y*.75+b1.y*.25,.001),0.,1.); q=mix(q,fold,.8);
+        }
         // Streaks have relief: light rakes across the changes in colour.
         vec2 o=vec2(.0016,0); vec4 a=S(q+o.xy),b=S(q-o.xy),t=S(q+o.yx),m=S(q-o.yx);
         vec2 relief=vec2(a.w/max(a.y,.01)-b.w/max(b.y,.01),t.w/max(t.y,.01)-m.w/max(m.y,.01));
@@ -120,14 +132,14 @@ vec3 scene(vec2 p, float px){
         float thick=red*(.35+bend*1.3);
         // Light comes in from the left and dies on the way across.
         float reach=exp(-(u+1.)*(1.1+1.5*red))*1.15+.10;
-        vec3 tomato=vec3(.185,.0030,.0042)*(.03+pow(key,1.9)*1.25)+vec3(.60,.050,.018)*pow(max(u,0.),8.)*.22;
-        vec3 thin=vec3(.75,.05,.030)*exp(-vec3(.5,5.,6.)*thick)*(reach*.75+.05)*min(red*6.,1.);
+        vec3 tomato=vec3(.140,.0022,.0034)*(.03+pow(key,1.9)*1.25)+vec3(.60,.050,.018)*pow(max(u,0.),8.)*.22;
+        vec3 thin=vec3(.56,.032,.022)*exp(-vec3(.5,5.,6.)*thick)*(reach*.75+.05)*min(red*6.,1.);
         // Spirit is a lens: what is behind it is upside down and squeezed towards the edges.
         vec2 inv=pose[k].xy+across*(-l.x*2.1-sign(u)*pow(abs(u),6.)*.12)+up*l.y; inv.y=max(inv.y,BACK*.5);
         vec3 spirit=backdrop(inv)*1.7+vec3(.45,.62,.63)*bell((abs(u)-.93)/.030)*(u<0.?.20:.10)*(.5+.5*wave(l.y*34.))
           -backdrop(p)*.5*bell((abs(u)-.80)/.10);
         spirit=max(spirit,0.);
-        vec3 drink=mix(spirit,mix(thin+spirit*.6,tomato,smoothstep(.12,.75,red)),smoothstep(0.,.10,red));
+        vec3 drink=mix(spirit,mix(thin+spirit*.6,tomato,smoothstep(.22,1.,red)),smoothstep(0.,.10,red));
         vec3 lid=mix(backdrop(p)*1.3+vec3(.010,.016,.017),vec3(.15,.0030,.0042),smoothstep(.0,.4,red))*(1.1-.5*u)+room(normalize(vec3(-.52+.55*u,.6,.5)))*.10;
         // Where the drink climbs the glass it catches one hard line of light.
         float line=smoothstep(w*2.2,0.,abs(near-1.-w))*(.25+.75*smoothstep(.9,-.9,u));
@@ -137,6 +149,8 @@ vec3 scene(vec2 p, float px){
     }
 
     held=max(held,body*smoothstep(lip+aa,lip-aa,l.y));
+    // The one-drop film that creeps up a wall is too thin to see.
+    off=max(off,smoothstep(.0016,.0036,-f.y));
     if(body>0.){
       float bo=sqrt(max(1.-uo*uo,0.));
       vec3 n=normalize(vec3(across*uo*.985+up*turn.w*.8,bo+.01));
@@ -161,7 +175,8 @@ vec3 scene(vec2 p, float px){
         vec2 t=vec2(w/.064+.5,(l.y-.045)/.064);
         if(t.x>.01&&t.x<.99&&t.y>.01&&t.y<.99){
           float ink=texture(print,vec2((t.x+span[k].w)*.5,1.-t.y)).r;
-          c=mix(c,vec3(.74,.73,.68)*(.12+.88*smoothstep(.95,-.6,uo)),ink*.95);
+          vec2 m=smoothstep(vec2(.01),vec2(.05),min(t,1.-t));
+          c=mix(c,vec3(.74,.73,.68)*(.12+.88*smoothstep(.95,-.6,uo)),ink*.95*m.x*m.y);
         }
       }
     }
@@ -169,13 +184,13 @@ vec3 scene(vec2 p, float px){
     float flat_=max(span[k].z*.105*max(co,0.),.0003), rr=span[k].z+.0011;
     vec2 ring=vec2(l.x,l.y-lip+.0008);
     float el=abs(length(ring/vec2(rr,flat_))-1.)/max(length(ring/vec2(rr*rr,flat_*flat_)),1e-3)*length(ring/vec2(rr,flat_));
-    c+=vec3(.90,1.,.98)*smoothstep(.0008+px,.0001,el)*(.12+.95*pow(smoothstep(.6,-1.,ring.x/rr),2.)+.35*smoothstep(.7,1.,ring.x/rr))*smoothstep(.1,.5,co);
+    c+=vec3(.90,1.,.98)*smoothstep(.0008+px,.0001,el)*(.12+.95*pow(smoothstep(.6,-1.,ring.x/rr),2.)+.35*smoothstep(.7,1.,ring.x/rr))*smoothstep(.1,.5,co)*smoothstep(rr+.0012,rr+.0003,abs(ring.x));
   }
 
   // Loose drink: in the air, on the rim, and drops of it inside a glass. What is just leaving a
   // vessel still counts as in it, so it is drawn wherever there is no glass.
   vec4 f=S(p), fb=B(p); float out_=1.-held;
-  float body=max(max(skin(f.x+f.y*out_,fb.x+fb.y*out_),thread(f.x+f.y*out_,fb.x+fb.y*out_)),thread(f.y,fb.y)*.8*held);
+  float body=max(max(skin(f.x+f.y*out_,fb.x+fb.y*out_),thread(f.x+f.y*out_,fb.x+fb.y*out_)),thread(f.y,fb.y)*.8*held*off);
   float w=max(fwidth(body),.03), a=smoothstep(1.-w,1.+w,body);
   if(a>0.){
     // Three scales of roundness, so a drop, a thread and a great swinging mass all look full.
@@ -304,7 +319,7 @@ export function stage(canvas, { field, sr, sz, spans, label }) {
     gl.uniform1i(scene.at('sharp'), 0); gl.uniform1i(scene.at('soft'), 1); gl.uniform1i(scene.at('shape'), 2); gl.uniform1i(scene.at('print'), 3); gl.uniform1i(scene.at('wide'), 4); gl.uniform1i(scene.at('turned'), 5)
     gl.uniform4fv(scene.at('view'), s.view); gl.uniform2f(scene.at('res'), w, h)
     gl.uniform4fv(scene.at('pose'), s.pose); gl.uniform4fv(scene.at('span'), spans.flat())
-    gl.uniform2fv(scene.at('fill'), s.fill); gl.uniform2fv(scene.at('hand'), s.hand); gl.uniform1f(scene.at('hold'), s.hold)
+    gl.uniform2fv(scene.at('fill'), s.fill); gl.uniform2fv(scene.at('hand'), s.hand); gl.uniform1f(scene.at('hold'), s.hold); gl.uniform1f(scene.at('time'), s.time)
     gl.drawArrays(gl.TRIANGLES, 0, 3)
     gl.activeTexture(gl.TEXTURE6); gl.generateMipmap(gl.TEXTURE_2D)
     gl.bindFramebuffer(gl.FRAMEBUFFER, null); film.use(); gl.uniform1i(film.at('light'), 6); gl.uniform2f(film.at('res'), w, h)

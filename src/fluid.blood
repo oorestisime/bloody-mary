@@ -169,7 +169,7 @@ priv fn relax(mut drops: [Drop], mut pairs: [Pair], n: u64, live: u64, full: f32
         let d = drops[i]
         let over = d.rho / full - 1.0
         // Correcting all of it at once would overshoot, because every neighbour does the same.
-        let c = if over > 0.0 { over * EASE } else if d.home == LOOSE { std.f32.max(over, -0.5) * 0.02 } else { 0.0 }
+        let c = if over > 0.0 { over * EASE } else if d.home == LOOSE || (d.home == 0 && d.vz < -0.45) { std.f32.max(over, -0.5) * 0.02 } else { 0.0 }
         drops[i].rho = c / (d.gx * d.gx + d.gz * d.gz + d.gg + 3000.0)
         drops[i].gx = 0.0
         drops[i].gz = 0.0
@@ -222,7 +222,7 @@ priv fn contain(mut drops: [Drop], live: u64, field: [f32], poses: [Pose]) {
                     if k != GLASS && z > b.lip * 0.8 {
                         // Air has to get in as the drink gets out, so a neck only lets so much by.
                         let out = (d.vx - p.vx - p.spin * dz) * p.s + (d.vz - p.vz + p.spin * dx) * p.c
-                        let most = (if k == VODKA { 0.17 } else { 0.115 }) * (1.25 - 0.75 * p.c)
+                        let most = (if k == VODKA { 0.1 } else { 0.06 }) * (1.25 - 0.75 * p.c)
                         if out > most {
                             d.vx -= (out - most) * p.s
                             d.vz -= (out - most) * p.c
@@ -232,7 +232,9 @@ priv fn contain(mut drops: [Drop], live: u64, field: [f32], poses: [Pose]) {
                     if e.d > -SKIN { stop(mut d, p, e.nx * p.c + e.nz * p.s, e.nz * p.c - e.nx * p.s, e.d + SKIN) }
                 }
             } else if d.home == LOOSE && x.abs() < SPAN_R && z > -0.01 && z < b.lip + 0.01 {
-                if x.abs() < b.r - 0.0005 && z > b.lip - 0.012 && z < b.lip + 0.001 { d.home = k.to_u32() } else {
+                if x.abs() < b.r - 0.0005 && z > b.lip - 0.012 && z < b.lip + 0.0025 {
+                    d.home = k.to_u32()
+                } else {
                     let e = edge(field, k, 2, x, z)
                     if e.d < SKIN { stop(mut d, p, -e.nx * p.c - e.nz * p.s, e.nx * p.s - e.nz * p.c, SKIN - e.d) }
                 }
@@ -296,7 +298,7 @@ pub fn flow(mut drops: [Drop], mut spare: [Drop], mut starts: [u32], mut pairs: 
         let b = p.b.to_u64()
         let dvx = drops[b].vx - drops[a].vx
         let dvz = drops[b].vz - drops[a].vz
-        let rub = std.f32.min((0.25 + 5.0 * (dvx.abs() + dvz.abs())) * p.w * dt, 0.2)
+        let rub = std.f32.min((0.35 + 4.0 * (dvx.abs() + dvz.abs())) * p.w * dt, 0.2)
         let mix = (drops[b].red - drops[a].red) * rub
         drops[a].red += mix
         drops[b].red -= mix

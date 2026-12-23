@@ -21,3 +21,15 @@ pub fn web_tick(mut b: Bar, mut v: [Vessel], mut drops: [Drop], mut spare: [Drop
     if v.len() < VESSELS || drops.len() < DROPS || spare.len() < DROPS || starts.len() < CELLS + 2 || pairs.len() < PAIRS || field.len() < VESSELS * SR * SZ * 4 { return }
     tick(mut b, mut v, mut drops, mut spare, mut starts, mut pairs, field)
 }
+
+/// Stand the vessels where they were when a pour began.
+@export("mary_place")
+pub fn web_place(mut v: [Vessel], mut drops: [Drop], glass: f32, vodka: f32, tomato: f32) {
+    if v.len() < VESSELS || drops.len() < DROPS { return }
+    let to: [f32; 3] = [glass, vodka, tomato]
+    for i in 0..DROPS { if drops[i].home < LOOSE { drops[i].x += to[drops[i].home.to_u64()] - v[drops[i].home.to_u64()].x } }
+    for k in 0..VESSELS { v[k].x = to[k] }
+}
+
+@export("mary_drink")
+pub fn web_drink(v: [Vessel], mut drops: [Drop], from: f32, t: f32) { if v.len() >= VESSELS && drops.len() >= DROPS { drink(v, mut drops, from, t) } }

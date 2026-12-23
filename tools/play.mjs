@@ -5,7 +5,7 @@ const [out, w = 2400, h = 1350, d = 1.6] = process.argv.slice(2)
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM, args: ['--use-angle=gl', '--ignore-gpu-blocklist', '--enable-gpu'] })
 const page = await browser.newPage({ viewport: { width: +w, height: +h }, deviceScaleFactor: +d })
 page.on('pageerror', e => console.log('ERROR', e.message)); page.on('console', m => m.type() === 'error' && console.log(m.text()))
-await page.goto('http://localhost:8333/#test'); await page.waitForFunction(() => window.mary, null, { timeout: 15000 })
+await page.goto('http://localhost:8333/#test=1'); await page.waitForFunction(() => window.mary, null, { timeout: 15000 }); await page.evaluate(() => mary.fresh())
 const wait = ms => page.waitForTimeout(ms)
 let at = [0, 0]
 const go = async (x, z, ms = 300) => {
